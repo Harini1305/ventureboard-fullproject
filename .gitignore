@@ -1,0 +1,43 @@
+# Node
+node_modules/
+dist/
+
+# Python
+backend/.venv/
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Environment variables
+.env
+.env.local
+backend/.env
+
+# Logs
+*.log
+
+# IDE
+.vscode/
+.idea/
+
+# Operating System
+.DS_Store
+Thumbs.db
+
+# Build files
+build/
+
+# ChromaDB (if stored locally)
+chroma_db/
+chromadb/
+
+# Uploaded files (optional)
+uploads/
+
+# Generated reports (optional)
+generated_reports/
+reports/
+temp/

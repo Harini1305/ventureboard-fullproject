@@ -1,0 +1,722 @@
+from io import BytesIO
+from fastapi import FastAPI, File, UploadFile, HTTPException, BackgroundTasks
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
+from typing import List, Dict, Any
+import os
+import json
+import time
+import tempfile
+import fitz
+import html
+from datetime import datetime
+
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.colors import HexColor
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, KeepTogether
+from reportlab.pdfgen import canvas
+
+from app.services.ai_pipeline import run_diligence_pipeline
+from app.services.vector_store import SimpleVectorStore
+from app.services.llm_config import get_llm
+
+app = FastAPI(title='VentureBoard AI API', version='1.0.0')
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=['*'],
+    allow_credentials=True,
+    allow_methods=['*'],
+    allow_headers=['*'],
+)
+
+app.state.report: Dict[str, Any] = {}
+app.state.chat_history: List[Dict[str, str]] = []
+app.state.vector_store = SimpleVectorStore()
+app.state.session_id: str = ''
+
+CHAT_WELCOME_MESSAGE = (
+    'New proposal loaded successfully. The previous chat session has been cleared. '
+    'You can now ask questions about the current startup proposal.'
+)
+
+
+class ChatRequest(BaseModel):
+    message: str
+    history: List[Dict[str, str]] | None = None
+    report: Dict[str, Any] | None = None
+    session_id: str | None = None
+
+
+def _validate_proposal_text(text: str) -> None:
+    cleaned = (text or '').strip()
+    if len(cleaned) < 40:
+        raise HTTPException(status_code=400, detail='The PDF does not contain enough readable text for diligence analysis.')
+    lowered = cleaned.lower()
+
+    # 1. Weighted classifier: Business Score vs Resume Score
+    business_indicators = [
+        'business plan', 'executive summary', 'company overview', 'startup',
+        'funding', 'investment', 'market analysis', 'competitive analysis',
+        'marketing strategy', 'financial plan', 'revenue', 'customers',
+        'product', 'swot', 'risk analysis', 'operations',
+        'financial projection', 'cash flow', 'break-even', 'business model',
+    ]
+    resume_indicators = [
+        'resume', 'curriculum vitae', 'education', 'skills', 'experience',
+        'work experience', 'certifications', 'projects', 'languages',
+        'objective', 'references', 'hobbies',
+    ]
+    business_score = sum(1 for term in business_indicators if term in lowered)
+    resume_score = sum(1 for term in resume_indicators if term in lowered)
+    print(f'[VentureBoard] Document classifier — Business Score: {business_score}, Resume Score: {resume_score}')
+    if resume_score > business_score:
+        raise HTTPException(status_code=400, detail='Uploaded document appears to be a Resume or CV. Please upload a startup pitch deck or business plan.')
+
+    # 2. Check for Research Paper
+    paper_terms = ['abstract', 'introduction', 'methodology', 'literature review', 'conclusion', 'references', 'doi:', 'bibliography']
+    paper_count = sum(1 for term in paper_terms if term in lowered)
+    if paper_count >= 4 or ('abstract' in lowered and 'references' in lowered):
+        raise HTTPException(status_code=400, detail='Uploaded document appears to be a Research Paper. Please upload a startup pitch deck or business plan.')
+
+    # 3. Check for Assignment
+    assignment_terms = ['assignment', 'homework', 'coursework', 'student name', 'student id', 'class code']
+    assignment_count = sum(1 for term in assignment_terms if term in lowered)
+    if assignment_count >= 2:
+        raise HTTPException(status_code=400, detail='Uploaded document appears to be an Assignment. Please upload a startup pitch deck or business plan.')
+
+    # 4. Check for Invoice
+    invoice_terms = ['invoice', 'bill to', 'ship to', 'invoice number', 'amount due', 'total due', 'subtotal']
+    invoice_count = sum(1 for term in invoice_terms if term in lowered)
+    if invoice_count >= 3:
+        raise HTTPException(status_code=400, detail='Uploaded document appears to be an Invoice. Please upload a startup pitch deck or business plan.')
+
+    # 5. Check for Certificate
+    certificate_terms = ['certificate of', 'hereby certifies', 'this certificate is awarded', 'completed the course', 'certification']
+    certificate_count = sum(1 for term in certificate_terms if term in lowered)
+    if certificate_count >= 2:
+        raise HTTPException(status_code=400, detail='Uploaded document appears to be a Certificate. Please upload a startup pitch deck or business plan.')
+
+    # 6. Check for Legal Contract
+    contract_terms = ['governing law', 'parties hereto', 'terms of service', 'lease agreement', 'confidentiality agreement', 'non-disclosure agreement']
+    contract_count = sum(1 for term in contract_terms if term in lowered)
+    if contract_count >= 2 or ('this agreement' in lowered and 'hereby agrees' in lowered):
+        raise HTTPException(status_code=400, detail='Uploaded document appears to be a Legal Contract or Agreement. Please upload a startup pitch deck or business plan.')
+
+    # 7. Check for Personal Documents
+    personal_terms = ['passport', 'driver\'s license', 'birth certificate', 'national id', 'social security number']
+    personal_count = sum(1 for term in personal_terms if term in lowered)
+    if personal_count >= 2:
+        raise HTTPException(status_code=400, detail='Uploaded document appears to be a Personal Document (ID, Passport, etc.). Please upload a startup pitch deck or business plan.')
+
+    # 8. Allowed terms check for startup documents
+    allowed_terms = ['pitch', 'deck', 'startup', 'business', 'plan', 'investor', 'market', 'solution', 'customer', 'revenue', 'model', 'usp', 'competitor', 'funding']
+    if not any(term in lowered for term in allowed_terms):
+        raise HTTPException(status_code=400, detail='The PDF does not look like a startup pitch deck or business plan.')
+
+
+@app.get('/api/health')
+def health() -> Dict[str, str]:
+    return {'status': 'ok'}
+
+
+@app.post('/api/analyze')
+async def analyze(file: UploadFile = File(...)) -> Dict[str, Any]:
+    if not file.filename or not file.filename.lower().endswith('.pdf'):
+        raise HTTPException(status_code=400, detail='Please upload a valid PDF file.')
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix='.pdf') as tmp:
+            content = await file.read()
+            tmp.write(content)
+            tmp_path = tmp.name
+
+        if len(content) == 0:
+            raise HTTPException(status_code=400, detail='The uploaded PDF is empty.')
+
+        with fitz.open(tmp_path) as doc:
+            text = '\n'.join(page.get_text() for page in doc)
+
+        _validate_proposal_text(text)
+
+        # ── Reset all session state before the new proposal run ──────────────
+        # Clear the vector store so no chunks from the previous proposal bleed
+        # into the new session's RAG context or follow-up chat.
+        app.state.vector_store.clear()
+        app.state.report = {}
+        app.state.chat_history = []
+        new_session_id = str(int(time.time() * 1000))  # ms-precision timestamp
+        app.state.session_id = new_session_id
+        # ────────────────────────────────────────────────────────────────────
+
+        report = run_diligence_pipeline(text, file.filename, vector_store=app.state.vector_store)
+        app.state.report = report
+        return {
+            'ok': True,
+            'report': report,
+            'session_id': new_session_id,
+            'chat_welcome': CHAT_WELCOME_MESSAGE,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+
+
+@app.get('/api/report')
+def get_report() -> Dict[str, Any]:
+    return app.state.report or {
+        'executive_summary': 'No analysis has been generated yet.',
+        'investment_recommendation': 'Pending',
+        'investment_score': 0,
+        'confidence_score': 0,
+    }
+
+
+class NumberedCanvas(canvas.Canvas):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._saved_page_states = []
+
+    def showPage(self):
+        self._saved_page_states.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self):
+        num_pages = len(self._saved_page_states)
+        for state in self._saved_page_states:
+            self.__dict__.update(state)
+            self.draw_page_number(num_pages)
+            super().showPage()
+        super().save()
+
+    def draw_page_number(self, page_count):
+        if self._pageNumber == 1:
+            return
+        self.saveState()
+        self.setFont("Helvetica", 9)
+        self.setFillColor(HexColor("#64748B"))
+        
+        self.drawString(54, 750, "Investment Diligence Report")
+        self.setStrokeColor(HexColor("#CBD5E1"))
+        self.setLineWidth(0.5)
+        self.line(54, 742, 558, 742)
+        
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.drawString(54, 45, f"Generated on {timestamp}")
+        self.drawRightString(558, 45, f"Page {self._pageNumber} of {page_count}")
+        self.line(54, 58, 558, 58)
+        self.restoreState()
+
+
+def safe_p(text: Any, style: ParagraphStyle) -> Paragraph:
+    if text is None:
+        text = ''
+    else:
+        text = str(text)
+    escaped = html.escape(text).replace('\n', '<br/>')
+    return Paragraph(escaped, style)
+
+
+def make_pdf(pdf_path: str, report: Dict[str, Any]) -> None:
+    doc = SimpleDocTemplate(
+        pdf_path,
+        pagesize=letter,
+        leftMargin=54,
+        rightMargin=54,
+        topMargin=72,
+        bottomMargin=72
+    )
+    
+    styles = getSampleStyleSheet()
+    
+    cover_title = ParagraphStyle(
+        'CoverTitle',
+        parent=styles['Normal'],
+        fontName='Helvetica-Bold',
+        fontSize=28,
+        leading=34,
+        textColor=HexColor('#1E293B'),
+        spaceAfter=15
+    )
+    cover_subtitle = ParagraphStyle(
+        'CoverSubtitle',
+        parent=styles['Normal'],
+        fontName='Helvetica',
+        fontSize=14,
+        leading=18,
+        textColor=HexColor('#4F46E5'),
+        spaceAfter=50
+    )
+    sec_heading = ParagraphStyle(
+        'SectionHeading',
+        parent=styles['Heading1'],
+        fontName='Helvetica-Bold',
+        fontSize=18,
+        leading=22,
+        textColor=HexColor('#1E293B'),
+        spaceBefore=18,
+        spaceAfter=12,
+        keepWithNext=True
+    )
+    subsec_heading = ParagraphStyle(
+        'SubSectionHeading',
+        parent=styles['Heading2'],
+        fontName='Helvetica-Bold',
+        fontSize=12,
+        leading=16,
+        textColor=HexColor('#4F46E5'),
+        spaceBefore=12,
+        spaceAfter=6,
+        keepWithNext=True
+    )
+    body = ParagraphStyle(
+        'BodyCustom',
+        parent=styles['Normal'],
+        fontName='Helvetica',
+        fontSize=10,
+        leading=14,
+        textColor=HexColor('#334155'),
+        spaceAfter=8
+    )
+    bullet = ParagraphStyle(
+        'BulletCustom',
+        parent=styles['Normal'],
+        fontName='Helvetica',
+        fontSize=10,
+        leading=14,
+        textColor=HexColor('#334155'),
+        leftIndent=20,
+        bulletIndent=10,
+        spaceAfter=4
+    )
+    
+    story = []
+    
+    # 1. COVER PAGE
+    story.append(Spacer(1, 120))
+    story.append(Paragraph("INVESTMENT DILIGENCE REPORT", cover_title))
+    story.append(Paragraph("Structured Evaluation of Startup Pitch Deck and Proposal Chunks", cover_subtitle))
+    story.append(Spacer(1, 60))
+    timestamp = datetime.now().strftime("%B %d, %Y")
+    story.append(Paragraph(f"<b>Generated on:</b> {timestamp}", body))
+    story.append(Paragraph("<b>Author:</b> VentureBoard AI Diligence Platform", body))
+    story.append(PageBreak())
+    
+    # 2. STARTUP INFORMATION
+    story.append(Paragraph("Startup Information", sec_heading))
+    summary_data = report.get('proposal_summary') or {}
+    meta_data = [
+        [Paragraph("<b>Startup Name:</b>", body), safe_p(summary_data.get('startup_name', 'Not Specified'), body)],
+        [Paragraph("<b>Industry:</b>", body), safe_p(summary_data.get('industry', 'Not Specified'), body)],
+        [Paragraph("<b>Target Market:</b>", body), safe_p(summary_data.get('target_market', 'Not Specified'), body)],
+        [Paragraph("<b>Funding Required:</b>", body), safe_p(summary_data.get('funding_required', 'Not Specified'), body)],
+    ]
+    meta_table = Table(meta_data, colWidths=[150, 354])
+    meta_table.setStyle(TableStyle([
+        ('VALIGN', (0,0), (-1,-1), 'TOP'),
+        ('BOTTOMPADDING', (0,0), (-1,-1), 6),
+        ('LINEBELOW', (0,0), (-1,-1), 0.5, HexColor('#E2E8F0')),
+    ]))
+    story.append(meta_table)
+    story.append(Spacer(1, 15))
+    
+    # 3. PROPOSAL SUMMARY
+    story.append(Paragraph("Proposal Summary", sec_heading))
+    story.append(Paragraph("<b>Problem:</b>", subsec_heading))
+    story.append(safe_p(summary_data.get('problem', 'Not Specified'), body))
+    story.append(Paragraph("<b>Solution:</b>", subsec_heading))
+    story.append(safe_p(summary_data.get('solution', 'Not Specified'), body))
+    story.append(Paragraph("<b>Unique Value Proposition:</b>", subsec_heading))
+    story.append(safe_p(summary_data.get('usp', 'Not Specified'), body))
+    story.append(Paragraph("<b>Business Model:</b>", subsec_heading))
+    story.append(safe_p(summary_data.get('business_model', 'Not Specified'), body))
+    story.append(Paragraph("<b>Revenue Model:</b>", subsec_heading))
+    story.append(safe_p(summary_data.get('revenue_model', 'Not Specified'), body))
+    story.append(Paragraph("<b>Technology Stack:</b>", subsec_heading))
+    story.append(safe_p(summary_data.get('technology', 'Not Specified'), body))
+    story.append(Spacer(1, 15))
+    
+    # 4. RESEARCH SUMMARY
+    story.append(Paragraph("Research Summary", sec_heading))
+    res_data = report.get('research_summary') or {}
+    story.append(Paragraph("<b>Industry Overview:</b>", subsec_heading))
+    story.append(safe_p(res_data.get('industry_overview', 'Not Specified'), body))
+    story.append(Paragraph("<b>Market Size & Demand:</b>", subsec_heading))
+    story.append(safe_p(res_data.get('market_size', 'Not Specified'), body))
+    
+    story.append(Paragraph("<b>Market Trends:</b>", subsec_heading))
+    trends = res_data.get('market_trends') or []
+    if trends:
+        for trend in trends:
+            story.append(Paragraph(f"&bull; {html.escape(str(trend))}", bullet))
+    else:
+        story.append(Paragraph("Not Specified", body))
+        
+    story.append(Paragraph("<b>Technology Trends:</b>", subsec_heading))
+    tech_trends = res_data.get('technology_trends') or []
+    if tech_trends:
+        for trend in tech_trends:
+            story.append(Paragraph(f"&bull; {html.escape(str(trend))}", bullet))
+    else:
+        story.append(Paragraph("Not Specified", body))
+        
+    story.append(Paragraph("<b>Regulatory Considerations:</b>", subsec_heading))
+    story.append(safe_p(res_data.get('regulations', 'Not Specified'), body))
+    story.append(Spacer(1, 15))
+    
+    # 5. MARKET ANALYSIS
+    story.append(PageBreak())
+    m_data = report.get('market_analysis') or {}
+    story.append(Paragraph(f"Market Analysis (Score: {m_data.get('score', 0)}/100)", sec_heading))
+    if m_data.get('market_opportunity'):
+        story.append(Paragraph("<b>Market Opportunity:</b>", subsec_heading))
+        story.append(safe_p(m_data.get('market_opportunity'), body))
+    if m_data.get('customer_demand'):
+        story.append(Paragraph("<b>Customer Demand:</b>", subsec_heading))
+        story.append(safe_p(m_data.get('customer_demand'), body))
+    if m_data.get('growth_potential'):
+        story.append(Paragraph("<b>Growth Potential:</b>", subsec_heading))
+        story.append(safe_p(m_data.get('growth_potential'), body))
+        
+    story.append(Paragraph("<b>Market Risks:</b>", subsec_heading))
+    m_risks = m_data.get('market_risks') or []
+    if m_risks:
+        for r in m_risks:
+            story.append(Paragraph(f"&bull; {html.escape(str(r))}", bullet))
+    else:
+        story.append(Paragraph("None identified", body))
+        
+    if m_data.get('reasoning'):
+        story.append(Paragraph("<b>Reasoning:</b>", subsec_heading))
+        story.append(safe_p(m_data.get('reasoning'), body))
+        
+    story.append(Paragraph("<b>Recommendations:</b>", subsec_heading))
+    m_recs = m_data.get('recommendations') or []
+    if m_recs:
+        for rec in m_recs:
+            story.append(Paragraph(f"&bull; {html.escape(str(rec))}", bullet))
+    else:
+        story.append(Paragraph("None", body))
+    story.append(Spacer(1, 15))
+    
+    # 6. FINANCE ANALYSIS
+    f_data = report.get('finance_analysis') or {}
+    story.append(Paragraph(f"Finance Analysis (Score: {f_data.get('score', 0)}/100)", sec_heading))
+    if f_data.get('funding_analysis'):
+        story.append(Paragraph("<b>Funding Analysis:</b>", subsec_heading))
+        story.append(safe_p(f_data.get('funding_analysis'), body))
+    if f_data.get('revenue_analysis'):
+        story.append(Paragraph("<b>Revenue Analysis:</b>", subsec_heading))
+        story.append(safe_p(f_data.get('revenue_analysis'), body))
+    if f_data.get('financial_sustainability'):
+        story.append(Paragraph("<b>Financial Sustainability:</b>", subsec_heading))
+        story.append(safe_p(f_data.get('financial_sustainability'), body))
+    if f_data.get('roi'):
+        story.append(Paragraph("<b>ROI Details:</b>", subsec_heading))
+        story.append(safe_p(f_data.get('roi'), body))
+        
+    story.append(Paragraph("<b>Financial Risks:</b>", subsec_heading))
+    f_risks = f_data.get('financial_risks') or []
+    if f_risks:
+        for r in f_risks:
+            story.append(Paragraph(f"&bull; {html.escape(str(r))}", bullet))
+    else:
+        story.append(Paragraph("None identified", body))
+        
+    story.append(Paragraph("<b>Recommendations:</b>", subsec_heading))
+    f_recs = f_data.get('recommendations') or []
+    if f_recs:
+        for rec in f_recs:
+            story.append(Paragraph(f"&bull; {html.escape(str(rec))}", bullet))
+    else:
+        story.append(Paragraph("None", body))
+    story.append(Spacer(1, 15))
+    
+    # 7. TECHNOLOGY ANALYSIS
+    story.append(PageBreak())
+    t_data = report.get('technology_analysis') or {}
+    story.append(Paragraph(f"Technology Analysis (Score: {t_data.get('score', 0)}/100)", sec_heading))
+    if t_data.get('innovation'):
+        story.append(Paragraph("<b>Technical Innovation:</b>", subsec_heading))
+        story.append(safe_p(t_data.get('innovation'), body))
+    if t_data.get('scalability'):
+        story.append(Paragraph("<b>Scalability:</b>", subsec_heading))
+        story.append(safe_p(t_data.get('scalability'), body))
+    if t_data.get('technical_feasibility'):
+        story.append(Paragraph("<b>Technical Feasibility:</b>", subsec_heading))
+        story.append(safe_p(t_data.get('technical_feasibility'), body))
+        
+    story.append(Paragraph("<b>Technology Risks:</b>", subsec_heading))
+    t_risks = t_data.get('technology_risks') or []
+    if t_risks:
+        for r in t_risks:
+            story.append(Paragraph(f"&bull; {html.escape(str(r))}", bullet))
+    else:
+        story.append(Paragraph("None identified", body))
+        
+    story.append(Paragraph("<b>Recommendations:</b>", subsec_heading))
+    t_recs = t_data.get('recommendations') or []
+    if t_recs:
+        for rec in t_recs:
+            story.append(Paragraph(f"&bull; {html.escape(str(rec))}", bullet))
+    else:
+        story.append(Paragraph("None", body))
+    story.append(Spacer(1, 15))
+    
+    # 8. COMPETITION ANALYSIS
+    c_data = report.get('competition_analysis') or {}
+    story.append(Paragraph(f"Competition Analysis (Score: {c_data.get('score', 0)}/100)", sec_heading))
+    if c_data.get('competitive_advantage'):
+        story.append(Paragraph("<b>Competitive Advantage:</b>", subsec_heading))
+        story.append(safe_p(c_data.get('competitive_advantage'), body))
+    if c_data.get('differentiation'):
+        story.append(Paragraph("<b>Differentiation:</b>", subsec_heading))
+        story.append(safe_p(c_data.get('differentiation'), body))
+        
+    story.append(Paragraph("<b>Direct Competitors:</b>", subsec_heading))
+    d_comps = c_data.get('direct_competitors') or []
+    if d_comps:
+        for comp in d_comps:
+            story.append(Paragraph(f"&bull; {html.escape(str(comp))}", bullet))
+    else:
+        story.append(Paragraph("None listed", body))
+        
+    story.append(Paragraph("<b>Indirect Competitors:</b>", subsec_heading))
+    i_comps = c_data.get('indirect_competitors') or []
+    if i_comps:
+        for comp in i_comps:
+            story.append(Paragraph(f"&bull; {html.escape(str(comp))}", bullet))
+    else:
+        story.append(Paragraph("None listed", body))
+        
+    story.append(Paragraph("<b>Recommendations:</b>", subsec_heading))
+    c_recs = c_data.get('recommendations') or []
+    if c_recs:
+        for rec in c_recs:
+            story.append(Paragraph(f"&bull; {html.escape(str(rec))}", bullet))
+    else:
+        story.append(Paragraph("None", body))
+    story.append(Spacer(1, 15))
+    
+    # 9. RISK ASSESSMENT
+    story.append(PageBreak())
+    story.append(Paragraph("Risk Assessment", sec_heading))
+    r_data = report.get('risk_assessment') or {}
+    story.append(Paragraph(f"<b>Overall Risk Level:</b> {html.escape(str(r_data.get('overall_risk', 'Moderate')))}", body))
+    
+    story.append(Paragraph("<b>Critical Risks:</b>", subsec_heading))
+    crit_risks = r_data.get('critical_risks') or []
+    if crit_risks:
+        for r in crit_risks:
+            story.append(Paragraph(f"&bull; {html.escape(str(r))}", bullet))
+    else:
+        story.append(Paragraph("None identified", body))
+        
+    story.append(Paragraph("<b>Mitigation Strategies:</b>", subsec_heading))
+    mit_strats = r_data.get('mitigation_strategies') or []
+    if mit_strats:
+        for mit in mit_strats:
+            story.append(Paragraph(f"&bull; {html.escape(str(mit))}", bullet))
+    else:
+        story.append(Paragraph("None", body))
+    story.append(Spacer(1, 15))
+    
+    # 10. SWOT ANALYSIS
+    story.append(Paragraph("SWOT Analysis", sec_heading))
+    comm_data = report.get('investment_committee') or {}
+    swot = comm_data.get('swot_analysis') or {'strengths': [], 'weaknesses': [], 'opportunities': [], 'threats': []}
+    
+    swot_table_data = [
+        [
+            Paragraph("<b>STRENGTHS</b><br/>" + "<br/>".join(f"&bull; {html.escape(str(s))}" for s in (swot.get('strengths') or [])), body),
+            Paragraph("<b>WEAKNESSES</b><br/>" + "<br/>".join(f"&bull; {html.escape(str(w))}" for w in (swot.get('weaknesses') or [])), body)
+        ],
+        [
+            Paragraph("<b>OPPORTUNITIES</b><br/>" + "<br/>".join(f"&bull; {html.escape(str(o))}" for o in (swot.get('opportunities') or [])), body),
+            Paragraph("<b>THREATS</b><br/>" + "<br/>".join(f"&bull; {html.escape(str(t))}" for t in (swot.get('threats') or [])), body)
+        ]
+    ]
+    swot_table = Table(swot_table_data, colWidths=[252, 252])
+    swot_table.setStyle(TableStyle([
+        ('BACKGROUND', (0,0), (0,0), HexColor('#ECFDF5')),
+        ('BACKGROUND', (1,0), (1,0), HexColor('#FEF2F2')),
+        ('BACKGROUND', (0,1), (0,1), HexColor('#EFF6FF')),
+        ('BACKGROUND', (1,1), (1,1), HexColor('#FFFBEB')),
+        ('BOX', (0,0), (-1,-1), 1, HexColor('#CBD5E1')),
+        ('INNERGRID', (0,0), (-1,-1), 0.5, HexColor('#CBD5E1')),
+        ('VALIGN', (0,0), (-1,-1), 'TOP'),
+        ('PADDING', (0,0), (-1,-1), 10),
+    ]))
+    story.append(swot_table)
+    story.append(Spacer(1, 15))
+    
+    # 11. INVESTMENT RECOMMENDATION
+    story.append(PageBreak())
+    story.append(Paragraph("Investment Recommendation", sec_heading))
+    rec_val = report.get('investment_recommendation', 'Pending')
+    story.append(Paragraph(f"<b>Recommendation Rating:</b> {html.escape(str(rec_val))}", body))
+    story.append(Spacer(1, 10))
+    story.append(Paragraph("<b>Executive Summary & Diligence Findings:</b>", subsec_heading))
+    story.append(safe_p(report.get('executive_summary', 'No summary available.'), body))
+    story.append(Spacer(1, 15))
+    
+    # 12. INVESTMENT SCORE
+    story.append(Paragraph("Investment Score", sec_heading))
+    inv_score = report.get('investment_score', 0)
+    story.append(Paragraph(f"The overall calculated Investment Score based on downstream agent reports is <b>{inv_score}/100</b>.", body))
+    story.append(Spacer(1, 15))
+    
+    # 13. CONFIDENCE SCORE
+    story.append(Paragraph("Confidence Score", sec_heading))
+    conf_score = report.get('confidence_score', 0)
+    story.append(Paragraph(f"The diligence Confidence Score reflecting the completeness of input materials is <b>{conf_score}%</b>.", body))
+    story.append(Spacer(1, 15))
+    
+    # 14. ACTION PLAN
+    story.append(Paragraph("Action Plan", sec_heading))
+    action_plan_list = comm_data.get('action_plan') or []
+    if action_plan_list:
+        for action in action_plan_list:
+            story.append(Paragraph(f"&bull; {html.escape(str(action))}", bullet))
+    else:
+        story.append(Paragraph("None", body))
+        
+    doc.build(story, canvasmaker=NumberedCanvas)
+
+
+def cleanup_temp_file(pdf_path: str):
+    import time
+    for _ in range(5):
+        try:
+            if os.path.exists(pdf_path):
+                os.unlink(pdf_path)
+            break
+        except PermissionError:
+            time.sleep(0.5)
+
+
+def generate_pdf_response(report: Dict[str, Any], background_tasks: BackgroundTasks) -> FileResponse:
+    # Create a unique temporary file
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_file:
+        pdf_path = tmp_file.name
+    
+    try:
+        make_pdf(pdf_path, report)
+    except Exception as e:
+        # Clean up the file if generation fails
+        if os.path.exists(pdf_path):
+            try:
+                os.unlink(pdf_path)
+            except Exception:
+                pass
+        raise HTTPException(status_code=500, detail=f"PDF generation failed: {str(e)}")
+    
+    background_tasks.add_task(cleanup_temp_file, pdf_path)
+    return FileResponse(pdf_path, media_type='application/pdf', filename='Investment_Report.pdf')
+
+
+@app.get('/api/report/pdf')
+@app.get('/report/pdf')
+def get_report_pdf(background_tasks: BackgroundTasks) -> FileResponse:
+    report = app.state.report or {}
+    if not report:
+        raise HTTPException(
+            status_code=400,
+            detail="No diligence report has been generated yet. Please analyze a pitch deck first."
+        )
+    return generate_pdf_response(report, background_tasks)
+
+
+@app.post('/api/report/pdf')
+@app.post('/report/pdf')
+def post_report_pdf(report: Dict[str, Any], background_tasks: BackgroundTasks) -> FileResponse:
+    if not report:
+        raise HTTPException(
+            status_code=400,
+            detail="Provided report data is empty."
+        )
+    return generate_pdf_response(report, background_tasks)
+
+
+
+@app.post('/api/chat')
+def chat(payload: ChatRequest) -> Dict[str, str]:
+    if not payload.message.strip():
+        raise HTTPException(status_code=400, detail='Please provide a message.')
+
+    try:
+        # ── Session isolation guard ────────────────────────────────────────────
+        # If the client sends a session_id and it doesn't match the current
+        # server session, the user is chatting about a stale/previous proposal.
+        if payload.session_id and app.state.session_id and payload.session_id != app.state.session_id:
+            stale_reply = (
+                'A new proposal has been uploaded since this chat session started. '
+                'Please navigate back to the chat to start a fresh session for the current proposal.'
+            )
+            return {'reply': stale_reply, 'session_id': app.state.session_id}
+        # ──────────────────────────────────────────────────────────────────────
+
+        if payload.report:
+            # Only sync the report into state when the client provides one
+            # (e.g. on first chat message after a page reload).
+            app.state.report = payload.report
+            if app.state.vector_store:
+                summary_data = payload.report.get('proposal_summary') or {}
+                research_data = payload.report.get('research_summary') or {}
+                committee_data = payload.report.get('investment_committee') or {}
+
+                startup_name = summary_data.get('startup_name', '')
+                if startup_name:
+                    existing = app.state.vector_store.search(startup_name, limit=10)
+                    if not existing or not any(startup_name.lower() in json.dumps(doc).lower() for doc in existing):
+                        app.state.vector_store.add_documents([
+                            {'source': 'proposal_summary', 'content': f"Proposal Summary detail: {json.dumps(summary_data)}", 'metadata': {'type': 'proposal', 'startup': startup_name}},
+                            {'source': 'research_summary', 'content': f"Research Summary detail: {json.dumps(research_data)}", 'metadata': {'type': 'research', 'startup': startup_name}},
+                            {'source': 'investment_committee', 'content': f"Investment Committee and Executive Report: {json.dumps(committee_data)}. Executive Summary: {payload.report.get('executive_summary', '')}", 'metadata': {'type': 'committee', 'startup': startup_name}},
+                        ])
+
+        report = app.state.report or {}
+        report_snapshot = json.dumps(report, indent=2) if report else 'No diligence report generated yet.'
+
+        vector_matches = app.state.vector_store.search(payload.message, limit=3)
+        vector_context = '\n\n'.join([f"Source: {item['source']}\nContent: {item['content']}" for item in vector_matches]) if vector_matches else 'No relevant document memory found.'
+
+        # Always use the server-side history so the session is authoritative.
+        # Client-side history (payload.history) is accepted only as a fallback
+        # when the server history is empty (e.g. page reload mid-session).
+        history = app.state.chat_history if app.state.chat_history else (payload.history or [])
+        history_context = '\n'.join([f"{item['role']}: {item['content']}" for item in history[-10:]])
+
+        # Invoke ChatOpenAI contextually
+        llm = get_llm()
+        chat_prompt = (
+            "You are a professional investment diligence chat assistant.\n"
+            "Your answers must strictly come from the following context sources: Proposal Summary, Research Summary, and Executive Report (or Executive Summary).\n"
+            "Answer the user's questions about the startup, the market, the technology, the finances, or the risk profile.\n"
+            "Use the provided diligence report, relevant document chunks, and chat history. "
+            "Be professional, clear, and structured. Do not reference VentureBoard AI in your replies. "
+            "If information is missing, clearly mention that it is missing.\n\n"
+            f"Diligence Report:\n{report_snapshot}\n\n"
+            f"Retrieved Document Memory:\n{vector_context}\n\n"
+            f"Chat History:\n{history_context}\n\n"
+            f"User Question: {payload.message}\n"
+            "Assistant Reply:"
+        )
+        res = llm.invoke(chat_prompt)
+        reply = res.content.strip()
+
+        app.state.chat_history.append({'role': 'user', 'content': payload.message})
+        app.state.chat_history.append({'role': 'assistant', 'content': reply})
+        return {'reply': reply, 'session_id': app.state.session_id}
+    except Exception as e:
+        reply = f"Error communicating with OpenAI API: {str(e)}"
+        app.state.chat_history.append({'role': 'user', 'content': payload.message})
+        app.state.chat_history.append({'role': 'assistant', 'content': reply})
+        return {'reply': reply, 'session_id': app.state.session_id}
