@@ -20,6 +20,7 @@ from reportlab.pdfgen import canvas
 from app.services.ai_pipeline import run_diligence_pipeline
 from app.services.vector_store import SimpleVectorStore
 from app.services.llm_config import get_llm
+from app.services.scenario_simulator import run_scenario_simulation
 
 app = FastAPI(title='VentureBoard AI API', version='1.0.0')
 
@@ -45,7 +46,7 @@ class SessionState(State):
             return self.__dict__['sessions']
         elif key == 'current_session_id':
             return self.__dict__['current_session_id']
-        if key in ('report', 'chat_history', 'vector_store', 'session_id'):
+        if key in ('report', 'chat_history', 'vector_store', 'session_id', 'simulations'):
             session_id = self.__dict__['current_session_id']
             if key == 'session_id':
                 return session_id
@@ -56,6 +57,8 @@ class SessionState(State):
                 return session_data['chat_history'] if session_data else []
             elif key == 'vector_store':
                 return session_data['vector_store'] if session_data else None
+            elif key == 'simulations':
+                return session_data['simulations'] if session_data else []
         try:
             return self._state[key]
         except KeyError:
@@ -69,7 +72,7 @@ class SessionState(State):
         elif key == 'current_session_id':
             self.__dict__['current_session_id'] = value
             return
-        if key in ('report', 'chat_history', 'vector_store', 'session_id'):
+        if key in ('report', 'chat_history', 'vector_store', 'session_id', 'simulations'):
             session_id = self.__dict__['current_session_id']
             if key == 'session_id':
                 self.__dict__['current_session_id'] = value
@@ -81,7 +84,8 @@ class SessionState(State):
                 self.__dict__['sessions'][session_id] = {
                     'report': {},
                     'chat_history': [],
-                    'vector_store': None
+                    'vector_store': None,
+                    'simulations': []
                 }
             self.__dict__['sessions'][session_id][key] = value
             return
@@ -199,6 +203,7 @@ async def analyze(file: UploadFile = File(...)) -> Dict[str, Any]:
 
     app.state.report = {}
     app.state.chat_history = []
+    app.state.simulations = []
     # ────────────────────────────────────────────────────────────────────
 
     tmp_path = None
@@ -847,3 +852,53 @@ def chat(payload: ChatRequest) -> Dict[str, str]:
         app.state.chat_history.append({'role': 'user', 'content': payload.message})
         app.state.chat_history.append({'role': 'assistant', 'content': reply})
         return {'reply': reply, 'session_id': app.state.session_id}
+
+
+class SimulationRequest(BaseModel):
+    report: Dict[str, Any] | None = None
+    scenario_type: str
+    value: str | None = None
+    session_id: str | None = None
+
+
+@app.post('/api/simulate')
+def simulate(payload: SimulationRequest) -> Dict[str, Any]:
+    if not payload.scenario_type.strip():
+        raise HTTPException(status_code=400, detail='Please select a scenario type.')
+
+    report_data = payload.report
+    if not report_data:
+        if payload.session_id and app.state.session_id and payload.session_id != app.state.session_id:
+            session_data = app.state.sessions.get(payload.session_id)
+            if session_data and session_data.get('report'):
+                report_data = session_data['report']
+        if not report_data:
+            report_data = app.state.report
+
+    if not report_data or not report_data.get('proposal_summary'):
+        raise HTTPException(
+            status_code=400,
+            detail='No startup proposal report has been analyzed yet. Please analyze a pitch deck first.'
+        )
+
+    try:
+        sim_result = run_scenario_simulation(report_data, payload.scenario_type, payload.value)
+        sim_list = app.state.simulations or []
+        simulation_entry = {
+            'id': str(int(time.time() * 1000)),
+            'timestamp': datetime.now().isoformat(),
+            'scenario_type': payload.scenario_type,
+            'value': payload.value,
+            'result': sim_result
+        }
+        sim_list.append(simulation_entry)
+        app.state.simulations = sim_list
+
+        return {
+            'ok': True,
+            'simulation': simulation_entry,
+            'session_id': app.state.session_id
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Simulation failed: {str(e)}")
+

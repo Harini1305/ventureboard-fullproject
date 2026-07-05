@@ -1,7 +1,7 @@
 import json
 from typing import Dict, Any, List
 from pydantic import BaseModel, Field
-from app.services.llm_config import get_llm
+from app.services.llm_config import get_llm, format_proposal_summary, format_research_summary
 
 
 # ---------------------------------------------------------------------------
@@ -217,39 +217,24 @@ def draft_committee(
 
         startup_name = proposal.get("startup_name", "Not Specified")
         industry = proposal.get("industry", "Not Specified")
-        problem = proposal.get("problem", "Not Specified")
-        solution = proposal.get("solution", "Not Specified")
         business_model = proposal.get("business_model", "Not Specified")
-        revenue_model = proposal.get("revenue_model", "Not Specified")
         funding = proposal.get("funding_required", "Not Specified")
-        target_market = proposal.get("target_market", "Not Specified")
-        prop_tech = proposal.get("technology", "Not Specified")
-        usp = proposal.get("usp", "Not Specified")
 
         prompt = (
             "You are the expert Investment Committee Chair leading a professional venture-fund diligence review.\n"
             f"Synthesise a final structured investment memorandum for {startup_name}.\n\n"
             "=== PROPOSAL SUMMARY ===\n"
-            f"- Startup Name: {startup_name}\n"
-            f"- Industry/Sector: {industry}\n"
-            f"- Core Problem: {problem}\n"
-            f"- Proposed Solution: {solution}\n"
-            f"- Business Model: {business_model}\n"
-            f"- Revenue Model: {revenue_model}\n"
-            f"- Target Market: {target_market}\n"
-            f"- Technology Stack: {prop_tech}\n"
-            f"- Unique Value Proposition (USP): {usp}\n"
-            f"- Funding Required: {funding}\n\n"
+            f"{format_proposal_summary(proposal)}\n\n"
             "=== RETRIEVED PITCH DECK CHUNKS ===\n"
             f"{proposal_context}\n\n"
             "=== WEB RESEARCH SUMMARY ===\n"
-            f"{json.dumps(research, indent=2)}\n\n"
-            "=== DOWNSTREAM AGENT REPORTS ===\n"
-            f"  * Market Analysis    (Score: {m_score}/100): {json.dumps(market, indent=2)}\n"
-            f"  * Finance Analysis   (Score: {f_score}/100): {json.dumps(finance, indent=2)}\n"
-            f"  * Technology Analysis(Score: {t_score}/100): {json.dumps(technology, indent=2)}\n"
-            f"  * Competition Analysis(Score: {c_score}/100): {json.dumps(competition, indent=2)}\n"
-            f"  * Risk Assessment    (Risk Score: {r_score}/100): {json.dumps(risk, indent=2)}\n\n"
+            f"{format_research_summary(research)}\n\n"
+            "=== DOWNSTREAM AGENT SCORES ===\n"
+            f"  * Market Analysis Score: {m_score}/100\n"
+            f"  * Finance Analysis Score: {f_score}/100\n"
+            f"  * Technology Analysis Score: {t_score}/100\n"
+            f"  * Competition Analysis Score: {c_score}/100\n"
+            f"  * Risk Assessment Score: {r_score}/100\n\n"
             f"=== PRE-COMPUTED SCORE BREAKDOWN ===\n"
             f"Market: {m_score} | Finance: {f_score} | Technology: {t_score} | "
             f"Competition: {c_score} | Risk: {r_score} | Overall: {overall}\n"
@@ -257,7 +242,7 @@ def draft_committee(
             "=== MANDATORY INSTRUCTIONS ===\n\n"
             "EXECUTIVE SUMMARY:\n"
             f"  - Open with a statement specific to {startup_name}, its sector ({industry}), and what distinguishes it.\n"
-            f"  - Integrate the business model ({business_model}), revenue model ({revenue_model}), "
+            f"  - Integrate the business model ({business_model}), revenue model ({proposal.get('revenue_model', 'Not Specified')}), "
             f"and funding requirement ({funding}) naturally into the narrative.\n"
             "  - Reference concrete findings from the agent reports — quote specific scores, metrics, or technical details.\n"
             "  - Do NOT use boilerplate openers or clichéd transitions ('Additionally', 'Furthermore', 'Moreover', 'Consequently').\n\n"

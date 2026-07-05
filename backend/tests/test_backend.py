@@ -217,3 +217,63 @@ def test_post_report_pdf_endpoint_returns_valid_pdf():
     assert err_response.status_code == 400
 
 
+def test_simulation_endpoint():
+    app.state.report = {
+        'proposal_summary': {
+            'startup_name': 'SolVenture',
+            'industry': 'CleanTech',
+            'problem': 'Missing clean energy systems.',
+            'solution': 'Solar energy platform.',
+            'usp': 'Peer-to-peer solar trading.',
+            'business_model': 'B2C subscription.',
+            'revenue_model': 'SaaS subscription.',
+            'technology': 'React, Python.',
+            'target_market': 'North America.',
+            'funding_required': '$2 million.'
+        },
+        'research_summary': {
+            'industry_overview': 'CleanTech is expanding rapidly.'
+        },
+        'investment_committee': {
+            'investment_score': 75,
+            'investment_recommendation': 'Proceed with caution',
+            'confidence_score': 85,
+            'executive_summary': 'Solid startup with minor tech risks.'
+        }
+    }
+
+    response = client.post('/api/simulate', json={
+        'scenario_type': 'Increase Funding',
+        'value': '$5M'
+    })
+
+    assert response.status_code == 200
+    res_data = response.json()
+    assert res_data['ok'] is True
+    assert 'simulation' in res_data
+    sim = res_data['simulation']
+    assert sim['scenario_type'] == 'Increase Funding'
+    assert sim['value'] == '$5M'
+    assert 'result' in sim
+    result = sim['result']
+    assert 'investment_score' in result
+    assert 'overall_risk' in result
+    assert 'investment_recommendation' in result
+    assert 'executive_summary' in result
+    assert 'why_score_changed' in result
+    assert 'key_benefits' in result
+    assert 'new_risks' in result
+
+    assert app.state.report['investment_committee']['investment_score'] == 75
+
+    response2 = client.post('/api/simulate', json={
+        'scenario_type': 'Reduce Customer Acquisition Cost',
+        'value': '20% reduction'
+    })
+    assert response2.status_code == 200
+    res_data2 = response2.json()
+    assert res_data2['ok'] is True
+    assert len(app.state.simulations) == 2
+
+
+

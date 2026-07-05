@@ -1,7 +1,7 @@
 import json
 from typing import Dict, Any, List
 from pydantic import BaseModel, Field
-from app.services.llm_config import get_llm
+from app.services.llm_config import get_llm, format_proposal_summary, format_research_summary
 
 
 class RiskAssessmentSchema(BaseModel):
@@ -93,10 +93,7 @@ def assess_risk(
 
         startup_name = proposal.get("startup_name", "Not Specified")
         industry = proposal.get("industry", "Not Specified")
-        problem = proposal.get("problem", "Not Specified")
-        solution = proposal.get("solution", "Not Specified")
         business_model = proposal.get("business_model", "Not Specified")
-        revenue_model = proposal.get("revenue_model", "Not Specified")
         funding = proposal.get("funding_required", "Not Specified")
         target_market = proposal.get("target_market", "Not Specified")
         prop_tech = proposal.get("technology", "Not Specified")
@@ -107,25 +104,16 @@ def assess_risk(
             "operational vulnerability analysis, and mitigation architecture.\n\n"
             f"TASK: Produce a rigorous, proposal-specific risk assessment for {startup_name}.\n\n"
             "=== PROPOSAL SUMMARY ===\n"
-            f"- Startup Name: {startup_name}\n"
-            f"- Industry/Sector: {industry}\n"
-            f"- Core Problem Addressed: {problem}\n"
-            f"- Proposed Solution: {solution}\n"
-            f"- Business Model: {business_model}\n"
-            f"- Revenue Model: {revenue_model}\n"
-            f"- Target Market: {target_market}\n"
-            f"- Technology Stack: {prop_tech}\n"
-            f"- Unique Value Proposition: {usp}\n"
-            f"- Funding Required: {funding}\n\n"
+            f"{format_proposal_summary(proposal)}\n\n"
             "=== RETRIEVED PITCH DECK CHUNKS ===\n"
             f"{proposal_context}\n\n"
             "=== WEB RESEARCH SUMMARY ===\n"
-            f"{json.dumps(research, indent=2)}\n\n"
-            "=== DOWNSTREAM AGENT FINDINGS ===\n"
-            f"  * Market Analysis (Score: {market.get('score')}): {json.dumps(market, indent=2)}\n"
-            f"  * Financial Analysis (Score: {finance.get('score')}): {json.dumps(finance, indent=2)}\n"
-            f"  * Technology Analysis (Score: {technology.get('score')}): {json.dumps(technology, indent=2)}\n"
-            f"  * Competition Analysis (Score: {competition.get('score')}): {json.dumps(competition, indent=2)}\n\n"
+            f"{format_research_summary(research)}\n\n"
+            "=== DOWNSTREAM AGENT SCORES ===\n"
+            f"  * Market Analysis Score: {market.get('score', 'N/A')}/100\n"
+            f"  * Financial Analysis Score: {finance.get('score', 'N/A')}/100\n"
+            f"  * Technology Analysis Score: {technology.get('score', 'N/A')}/100\n"
+            f"  * Competition Analysis Score: {competition.get('score', 'N/A')}/100\n\n"
             "=== MANDATORY INSTRUCTIONS ===\n"
             f"1. EXTRACT RISKS FROM THIS PROPOSAL ONLY. Every critical risk must be derived from {startup_name}'s "
             f"actual industry ({industry}), business model ({business_model}), technology ({prop_tech}), "

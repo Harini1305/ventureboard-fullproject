@@ -1,7 +1,7 @@
 import json
 from typing import Dict, Any, List
 from pydantic import BaseModel, Field
-from app.services.llm_config import get_llm
+from app.services.llm_config import get_llm, format_proposal_summary, format_research_summary
 
 class CompetitionAnalysisSchema(BaseModel):
     direct_competitors: List[str] = Field(description="List of direct startup or enterprise competitors")
@@ -60,33 +60,17 @@ def analyze_competition(proposal: Dict[str, Any], research: Dict[str, Any], chun
         
         startup_name = proposal.get('startup_name', 'Not Specified')
         industry = proposal.get('industry', 'Not Specified')
-        problem = proposal.get('problem', 'Not Specified')
-        solution = proposal.get('solution', 'Not Specified')
         business_model = proposal.get('business_model', 'Not Specified')
-        revenue_model = proposal.get('revenue_model', 'Not Specified')
-        funding = proposal.get('funding_required', 'Not Specified')
-        target_market = proposal.get('target_market', 'Not Specified')
-        technology = proposal.get('technology', 'Not Specified')
-        usp = proposal.get('usp', 'Not Specified')
         
         prompt = (
             "You are an expert competitive market strategist specializing in defensive moats, USP differentiation, and barrier-to-entry mechanics.\n"
             f"Analyze the competitive landscape and defensive positioning for {startup_name}.\n\n"
             "=== PROPOSAL SUMMARY ===\n"
-            f"- Startup Name: {startup_name}\n"
-            f"- Industry/Sector: {industry}\n"
-            f"- Core Problem: {problem}\n"
-            f"- Proposed Solution: {solution}\n"
-            f"- Business Model: {business_model}\n"
-            f"- Revenue Model: {revenue_model}\n"
-            f"- Target Market: {target_market}\n"
-            f"- Technology Stack: {technology}\n"
-            f"- Unique Value Proposition (USP): {usp}\n"
-            f"- Funding Required: {funding}\n\n"
+            f"{format_proposal_summary(proposal)}\n\n"
             "=== RETRIEVED PITCH DECK CHUNKS ===\n"
             f"{proposal_context}\n\n"
             "=== WEB RESEARCH SUMMARY ===\n"
-            f"{json.dumps(research, indent=2)}\n\n"
+            f"{format_research_summary(research)}\n\n"
             "Your output must satisfy the following instructions:\n"
             "1. INVENT NOTHING AND TAILOR EVERYTHING: Avoid generic competitive advice "
             "(e.g., do NOT tell them to 'focus on marketing', 'provide better support', 'build a brand', or 'move faster'). "

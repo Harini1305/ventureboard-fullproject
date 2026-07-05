@@ -84,9 +84,8 @@ def proposal_summary_node(state: AgentState) -> Dict[str, Any]:
 
 
 def research_node(state: AgentState) -> Dict[str, Any]:
-    proposal_text = state.get('proposal_text', '')
     proposal_summary = state.get('proposal_summary', {})
-    research = research_market(proposal_text, proposal_summary)
+    research = research_market(proposal_summary)
     return {'research_summary': research}
 
 

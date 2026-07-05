@@ -1,8 +1,9 @@
 import os
 import requests
+import json
 from typing import Dict, Any, List
 from pydantic import BaseModel, Field
-from app.services.llm_config import get_llm
+from app.services.llm_config import get_llm, format_proposal_summary
 
 NOT_SPECIFIED = 'Not Specified'
 
@@ -74,7 +75,11 @@ def research_market_fallback(proposal_summary: Dict[str, Any]) -> Dict[str, Any]
     }
 
 
-def research_market(proposal_text: str, proposal_summary: Dict[str, Any] | None = None) -> Dict[str, Any]:
+def research_market(proposal_text: str | Dict[str, Any] | None = None, proposal_summary: Dict[str, Any] | None = None) -> Dict[str, Any]:
+    if isinstance(proposal_text, dict):
+        proposal_summary = proposal_text
+        proposal_text = None
+
     if proposal_summary is None:
         proposal_summary = {}
 
@@ -167,7 +172,9 @@ def research_market(proposal_text: str, proposal_summary: Dict[str, Any] | None 
             "using the startup's details and the web search results provided. Focus on extracting market size, "
             "market and industry trends, competitors, regulations, and recent funding trends.\n\n"
             "Never invent details. If facts or statistics are missing, write that they are not specified or not found.\n\n"
-            f"Startup Details:\n{json.dumps(proposal_summary, indent=2)}\n\n"
+            "Keep each field extremely concise (1-2 sentences maximum). "
+            "The entire synthesized research report must be under 300 words in total.\n\n"
+            f"Startup Details:\n{format_proposal_summary(proposal_summary)}\n\n"
             f"Web Search Results:\n" + "\n\n".join(search_results)
         )
         res = structured_llm.invoke(summary_prompt)

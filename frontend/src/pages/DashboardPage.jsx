@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getReport, getReportPdf } from '../lib/api';
+import { getReport, getReportPdf, runSimulation } from '../lib/api';
 import Card from '../components/Card';
 import LoadingSpinner from '../components/LoadingSpinner';
 
@@ -54,6 +54,84 @@ async function downloadReport(report) {
 export default function DashboardPage() {
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState('overview');
+
+  // Scenario Simulator state hooks
+  const [simulations, setSimulations] = useState([]);
+  const [selectedSimId, setSelectedSimId] = useState(null);
+  const [scenarioType, setScenarioType] = useState('Increase Funding');
+  const [scenarioValue, setScenarioValue] = useState('');
+  const [simulating, setSimulating] = useState(false);
+  const [simError, setSimError] = useState('');
+
+  const sessionId = localStorage.getItem('ventureboard_session_id') || 'default';
+
+  useEffect(() => {
+    const storedSims = localStorage.getItem(`ventureboard_simulations_${sessionId}`);
+    if (storedSims) {
+      try {
+        const parsed = JSON.parse(storedSims);
+        setSimulations(parsed);
+        if (parsed.length > 0) {
+          setSelectedSimId(parsed[parsed.length - 1].id);
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    } else {
+      setSimulations([]);
+      setSelectedSimId(null);
+    }
+  }, [report, sessionId]);
+
+  const handleRunSimulation = async (e) => {
+    e.preventDefault();
+    if (!scenarioType) return;
+    setSimulating(true);
+    setSimError('');
+
+    try {
+      const response = await runSimulation({
+        report: report || undefined,
+        scenario_type: scenarioType,
+        value: scenarioValue || undefined,
+        session_id: sessionId || undefined
+      });
+
+      if (response?.data?.ok && response.data.simulation) {
+        const newSim = response.data.simulation;
+        const updatedSims = [...simulations, newSim];
+        setSimulations(updatedSims);
+        localStorage.setItem(`ventureboard_simulations_${sessionId}`, JSON.stringify(updatedSims));
+        setSelectedSimId(newSim.id);
+        setScenarioValue('');
+      } else {
+        setSimError('Failed to run simulation.');
+      }
+    } catch (err) {
+      console.error(err);
+      setSimError(err?.response?.data?.detail || 'Simulation run failed. Please try again.');
+    } finally {
+      setSimulating(false);
+    }
+  };
+
+  const handleDeleteSimulation = (simId) => {
+    const updatedSims = simulations.filter(s => s.id !== simId);
+    setSimulations(updatedSims);
+    localStorage.setItem(`ventureboard_simulations_${sessionId}`, JSON.stringify(updatedSims));
+    if (selectedSimId === simId) {
+      setSelectedSimId(updatedSims.length > 0 ? updatedSims[updatedSims.length - 1].id : null);
+    }
+  };
+
+  const handleClearAllSimulations = () => {
+    if (window.confirm('Are you sure you want to delete all simulations for this proposal?')) {
+      setSimulations([]);
+      setSelectedSimId(null);
+      localStorage.removeItem(`ventureboard_simulations_${sessionId}`);
+    }
+  };
 
   useEffect(() => {
     let interval;
@@ -158,70 +236,70 @@ export default function DashboardPage() {
   const agents = [
     {
       name: 'Proposal Summary Agent',
-      status: report ? 'Completed' : 'Running',
+      status: report ? 'Completed' : 'Pending',
       score: 'N/A',
-      confidence: report ? '100%' : '0%',
+      confidence: report ? '100%' : '—',
       summary: report?.proposal_summary?.usp 
         ? `Identified key USP: ${report.proposal_summary.usp.substring(0, 60)}...` 
         : 'Summarizes value proposition, business model, and tech stack.'
     },
     {
       name: 'Research Agent',
-      status: report ? 'Completed' : 'Running',
+      status: report ? 'Completed' : 'Pending',
       score: 'N/A',
-      confidence: report ? '100%' : '0%',
+      confidence: report ? '100%' : '—',
       summary: report?.research_summary?.industry_overview 
         ? `${report.research_summary.industry_overview.substring(0, 65)}...` 
         : 'Conducts real-time web research on target market and industry trends.'
     },
     {
       name: 'Market Agent',
-      status: report ? 'Completed' : 'Running',
+      status: report ? 'Completed' : 'Pending',
       score: report?.market_analysis?.score ? `${report.market_analysis.score}/100` : '—',
-      confidence: report ? `${report.investment_committee?.confidence_score ?? 80}%` : '0%',
+      confidence: report ? `${report.investment_committee?.confidence_score ?? 80}%` : '—',
       summary: report?.market_analysis?.market_opportunity 
         ? `${report.market_analysis.market_opportunity.substring(0, 65)}...` 
         : 'Analyzes target addressable market size, growth, and customer demand.'
     },
     {
       name: 'Finance Agent',
-      status: report ? 'Completed' : 'Running',
+      status: report ? 'Completed' : 'Pending',
       score: report?.finance_analysis?.score ? `${report.finance_analysis.score}/100` : '—',
-      confidence: report ? `${report.investment_committee?.confidence_score ?? 80}%` : '0%',
+      confidence: report ? `${report.investment_committee?.confidence_score ?? 80}%` : '—',
       summary: report?.finance_analysis?.revenue_analysis 
         ? `${report.finance_analysis.revenue_analysis.substring(0, 65)}...` 
         : 'Assesses financial sustainability, cash flow projections, and runway.'
     },
     {
       name: 'Technology Agent',
-      status: report ? 'Completed' : 'Running',
+      status: report ? 'Completed' : 'Pending',
       score: report?.technology_analysis?.score ? `${report.technology_analysis.score}/100` : '—',
-      confidence: report ? `${report.investment_committee?.confidence_score ?? 80}%` : '0%',
+      confidence: report ? `${report.investment_committee?.confidence_score ?? 80}%` : '—',
       summary: report?.technology_analysis?.innovation 
         ? `${report.technology_analysis.innovation.substring(0, 65)}...` 
         : 'Evaluates codebase feasibility, technical innovation, and scalability.'
     },
     {
       name: 'Competition Agent',
-      status: report ? 'Completed' : 'Running',
+      status: report ? 'Completed' : 'Pending',
       score: report?.competition_analysis?.score ? `${report.competition_analysis.score}/100` : '—',
-      confidence: report ? `${report.investment_committee?.confidence_score ?? 80}%` : '0%',
+      confidence: report ? `${report.investment_committee?.confidence_score ?? 80}%` : '—',
       summary: report?.competition_analysis?.competitive_advantage 
         ? `${report.competition_analysis.competitive_advantage.substring(0, 65)}...` 
         : 'Maps direct and indirect competitors, barrier to entry, and moat.'
     },
     {
       name: 'Risk Agent',
-      status: report ? 'Completed' : 'Running',
+      status: report ? 'Completed' : 'Pending',
       score: report?.risk_assessment?.overall_risk ? report.risk_assessment.overall_risk : '—',
-      confidence: report ? `${report.investment_committee?.confidence_score ?? 80}%` : '0%',
+      confidence: report ? `${report.investment_committee?.confidence_score ?? 80}%` : '—',
       summary: report?.risk_assessment?.critical_risks?.[0] 
         ? `Critical Risk: ${report.risk_assessment.critical_risks[0].substring(0, 60)}...` 
         : 'Identifies core operational, compliance, and deployment vulnerabilities.'
     },
     {
       name: 'Investment Committee',
-      status: report ? 'Completed' : 'Running',
+      status: report ? 'Completed' : 'Pending',
       score: report?.investment_committee?.investment_score ? `${report.investment_committee.investment_score}/100` : '—',
       confidence: report?.investment_committee?.confidence_score ? `${report.investment_committee.confidence_score}%` : '—',
       summary: report?.investment_committee?.executive_summary 
@@ -248,7 +326,39 @@ export default function DashboardPage() {
           <LoadingSpinner message="Loading intelligence snapshot…" />
         ) : (
           <>
-            <Card>
+            {/* Navigation Tabs */}
+            <div className="flex border-b border-slate-800 gap-6 mt-2 mb-6">
+              <button
+                onClick={() => setActiveTab('overview')}
+                className={`pb-3 text-sm font-semibold transition-all relative ${
+                  activeTab === 'overview'
+                    ? 'text-cyan-400 font-bold'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Diligence Overview
+                {activeTab === 'overview' && (
+                  <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-cyan-400" />
+                )}
+              </button>
+              <button
+                onClick={() => setActiveTab('simulator')}
+                className={`pb-3 text-sm font-semibold transition-all relative ${
+                  activeTab === 'simulator'
+                    ? 'text-cyan-400 font-bold'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Scenario Simulator
+                {activeTab === 'simulator' && (
+                  <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-cyan-400" />
+                )}
+              </button>
+            </div>
+
+            {activeTab === 'overview' ? (
+              <div className="space-y-6 animate-fade-in">
+                <Card>
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {scoreCards.map((card) => (
                   <div key={card.label} className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
@@ -385,6 +495,8 @@ export default function DashboardPage() {
                         <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium border ${
                           agent.status === 'Completed'
                             ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+                            : agent.status === 'Pending'
+                            ? 'bg-slate-800/40 text-slate-500 border-slate-700/60'
                             : 'bg-amber-500/10 text-amber-400 border-amber-500/25 animate-pulse'
                         }`}>
                           {agent.status}
@@ -410,7 +522,300 @@ export default function DashboardPage() {
                 ))}
               </div>
             </div>
-          </>
+          </div>
+        ) : (
+          <div className="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 space-y-6 animate-fade-in">
+              <div>
+                <h2 className="text-xl font-semibold text-white">Investment Scenario Simulator</h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Evaluate how hypothetical business decisions, funding shifts, or market growth assumptions impact the startup's core metrics, risk profile, and investment rating.
+                </p>
+              </div>
+
+              <div className="grid gap-6 lg:grid-cols-[1fr_2.2fr]">
+                {/* Left Controller Column */}
+                <div className="space-y-4">
+                  <div className="rounded-2xl border border-slate-800/80 bg-slate-950/40 p-5 space-y-4">
+                    <h3 className="text-sm font-semibold text-slate-200">Configure Simulation</h3>
+                    <form onSubmit={handleRunSimulation} className="space-y-3.5">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1.5">Scenario Type</label>
+                        <select
+                          value={scenarioType}
+                          onChange={(e) => setScenarioType(e.target.value)}
+                          className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-200 focus:border-cyan-500 outline-none"
+                        >
+                          <option value="Increase Funding">Increase Funding</option>
+                          <option value="Decrease Funding">Decrease Funding</option>
+                          <option value="Increase Revenue">Increase Revenue</option>
+                          <option value="Reduce Customer Acquisition Cost">Reduce Customer Acquisition Cost</option>
+                          <option value="Expand to New Market">Expand to New Market</option>
+                          <option value="Add Strategic Partnership">Add Strategic Partnership</option>
+                          <option value="Reduce Operating Costs">Reduce Operating Costs</option>
+                          <option value="Improve Team Experience">Improve Team Experience</option>
+                          <option value="Launch New Product">Launch New Product</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1.5">Value / Detail Input</label>
+                        <input
+                          type="text"
+                          value={scenarioValue}
+                          onChange={(e) => setScenarioValue(e.target.value)}
+                          placeholder="e.g. +$5M, 20% reduction, seasoned COO"
+                          className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-200 placeholder-slate-600 focus:border-cyan-500 outline-none"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={simulating}
+                        className="w-full rounded-xl bg-cyan-500 px-4 py-2.5 font-medium text-slate-950 hover:bg-cyan-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition duration-200 flex items-center justify-center gap-2"
+                      >
+                        {simulating ? (
+                          <>
+                            <div className="h-4 w-4 rounded-full border-2 border-t-slate-950 border-r-transparent border-b-transparent border-l-transparent animate-spin" />
+                            <span>Running Diligence Simulation...</span>
+                          </>
+                        ) : (
+                          <span>Run Simulation</span>
+                        )}
+                      </button>
+                    </form>
+
+                    {simError && (
+                      <div className="rounded-xl border border-rose-500/25 bg-rose-500/10 p-3 text-xs text-rose-400 leading-relaxed">
+                        {simError}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* History List */}
+                  <div className="rounded-2xl border border-slate-800/80 bg-slate-950/40 p-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-semibold text-slate-200">Simulation Run History</h3>
+                      {simulations.length > 0 && (
+                        <button
+                          onClick={handleClearAllSimulations}
+                          className="text-xs text-slate-500 hover:text-rose-400 transition"
+                        >
+                          Clear All
+                        </button>
+                      )}
+                    </div>
+
+                    {simulations.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-slate-600 border border-dashed border-slate-900 rounded-xl">
+                        No simulation runs stored.
+                      </div>
+                    ) : (
+                      <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                        {simulations.map((sim) => {
+                          const isActive = selectedSimId === sim.id;
+                          return (
+                            <div
+                              key={sim.id}
+                              onClick={() => setSelectedSimId(sim.id)}
+                              className={`group flex items-center justify-between p-3 rounded-xl border cursor-pointer transition ${
+                                isActive
+                                  ? 'border-cyan-500/40 bg-cyan-950/20 text-cyan-200'
+                                  : 'border-slate-800/60 bg-slate-900/30 text-slate-400 hover:border-slate-700/60'
+                              }`}
+                            >
+                              <div className="flex flex-col text-left truncate flex-1 min-w-0 pr-2">
+                                <span className={`text-xs font-semibold truncate ${isActive ? 'text-cyan-300' : 'text-slate-300'}`}>
+                                  {sim.scenario_type}
+                                </span>
+                                <span className="text-[10px] text-slate-500 mt-0.5 truncate">
+                                  {sim.value || 'Default value'}
+                                </span>
+                              </div>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteSimulation(sim.id);
+                                }}
+                                className="opacity-0 group-hover:opacity-100 hover:text-rose-400 text-slate-500 p-1 text-xs transition-opacity"
+                                title="Delete simulation"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Output Column */}
+                <div className="rounded-2xl border border-slate-800/80 bg-slate-950/20 p-6 flex flex-col justify-center min-h-[400px]">
+                  {selectedSimId && simulations.find(s => s.id === selectedSimId) ? (
+                    (() => {
+                      const sim = simulations.find(s => s.id === selectedSimId);
+                      const result = sim.result;
+                      const origScore = report?.investment_score ?? report?.investment_committee?.investment_score ?? 0;
+                      const simScore = result.investment_score;
+                      const scoreDiff = simScore - origScore;
+
+                      const origRec = report?.investment_committee?.investment_recommendation || 'Pending';
+                      const simRec = result.investment_recommendation;
+
+                      const origRisk = report?.risk_assessment?.overall_risk || 'Pending';
+                      const simRisk = result.overall_risk;
+
+                      const origConf = report?.confidence_score ?? report?.investment_committee?.confidence_score ?? 0;
+                      const simConf = result.confidence_score;
+
+                      return (
+                        <div className="space-y-6 text-left animate-fade-in">
+                          {/* Top Comparison Panel */}
+                          <div className="grid gap-4 md:grid-cols-2">
+                            {/* Score comparison card */}
+                            <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 flex flex-col justify-center items-center text-center relative overflow-hidden">
+                              <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-3">Investment Score</span>
+                              
+                              <div className="flex flex-col items-center gap-1.5 my-2">
+                                <div className="text-slate-500 text-xs">Original Investment Score</div>
+                                <div className="text-3xl font-bold text-slate-400">{origScore}</div>
+                                
+                                <div className="text-cyan-400 text-2xl font-extrabold my-1 select-none animate-bounce">↓</div>
+                                
+                                <div className="text-slate-300 text-xs">Scenario Investment Score</div>
+                                <div className="text-5xl font-extrabold text-cyan-300">{simScore}</div>
+                              </div>
+                              
+                              <div className="mt-4 pt-3 border-t border-slate-800/80 w-full">
+                                <span className="text-[10px] text-slate-500 block uppercase tracking-wider">Difference</span>
+                                <span className={`text-xl font-bold block mt-1 ${
+                                  scoreDiff > 0
+                                    ? 'text-emerald-400'
+                                    : scoreDiff < 0
+                                    ? 'text-rose-400'
+                                    : 'text-slate-400'
+                                }`}>
+                                  {scoreDiff > 0 ? `+${scoreDiff} points` : scoreDiff < 0 ? `${scoreDiff} points` : 'No Change'}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Recommendation Changes card */}
+                            <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 flex flex-col justify-between">
+                              <div>
+                                <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block mb-4">Recommendation Changes</span>
+                                <div className="flex items-center gap-2 mb-3 select-none flex-wrap">
+                                  <span className="text-xs font-semibold text-slate-400 bg-slate-950 px-2.5 py-1 rounded-lg border border-slate-800">{origRec}</span>
+                                  <span className="text-slate-500">➔</span>
+                                  <span className={`text-xs font-bold bg-slate-950 px-2.5 py-1 rounded-lg border ${
+                                    simRec === 'Proceed'
+                                      ? 'text-emerald-400 border-emerald-500/20 bg-emerald-950/10'
+                                      : simRec === 'Proceed with caution'
+                                      ? 'text-amber-400 border-amber-500/20 bg-amber-950/10'
+                                      : 'text-rose-400 border-rose-500/20 bg-rose-950/10'
+                                  }`}>
+                                    {simRec}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-300 leading-relaxed font-light mt-3 bg-slate-950/40 p-2.5 rounded-xl border border-slate-900/80">
+                                  {result.recommendation_changes || "Stance remains unchanged."}
+                                </p>
+                              </div>
+
+                              <div className="mt-6 pt-4 border-t border-slate-800/80 grid grid-cols-2 divide-x divide-slate-800">
+                                <div className="pr-2">
+                                  <span className="text-[9px] text-slate-500 block uppercase tracking-wider">New Risk Level</span>
+                                  <span className={`text-base font-bold block mt-0.5 ${
+                                    simRisk === 'Low'
+                                      ? 'text-emerald-400'
+                                      : simRisk === 'Moderate'
+                                      ? 'text-cyan-400'
+                                      : simRisk === 'High'
+                                      ? 'text-amber-400'
+                                      : 'text-rose-400'
+                                  }`}>{simRisk}</span>
+                                </div>
+                                <div className="pl-4">
+                                  <span className="text-[9px] text-slate-500 block uppercase tracking-wider">Confidence Score</span>
+                                  <span className="text-base font-bold text-slate-300 block mt-0.5">{simConf}%</span>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Executive Summary Block */}
+                          <div className="p-4 rounded-xl border border-slate-800/80 bg-slate-900/20">
+                            <span className="text-xs uppercase tracking-wider text-cyan-400 block font-semibold mb-1">Simulated Impact Summary</span>
+                            <p className="text-sm text-slate-300 leading-relaxed font-light">
+                              {result.executive_summary}
+                            </p>
+                          </div>
+
+                          {/* Why did the score change */}
+                          <div className="rounded-xl border border-cyan-500/10 bg-cyan-950/5 p-4.5">
+                            <h4 className="text-xs font-semibold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
+                              <span>Why did the score change?</span>
+                            </h4>
+                            <p className="text-xs text-slate-300 mt-2 leading-relaxed">
+                              {result.why_score_changed}
+                            </p>
+                          </div>
+
+                          {/* Benefits and Risks Grid */}
+                          <div className="grid gap-4 md:grid-cols-2">
+                            {/* Key Benefits */}
+                            <div className="rounded-xl border border-slate-800 bg-slate-900/30 p-4">
+                              <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400 block mb-2 flex items-center gap-1">
+                                <span>Key Benefits</span>
+                              </span>
+                              <ul className="space-y-1.5 text-xs text-slate-300">
+                                {result.key_benefits && result.key_benefits.map((benefit, i) => (
+                                  <li key={i} className="flex items-start gap-1.5">
+                                    <span className="text-emerald-500 font-bold shrink-0">✓</span>
+                                    <span>{benefit}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+
+                            {/* New Risks */}
+                            <div className="rounded-xl border border-slate-800 bg-slate-900/30 p-4">
+                              <span className="text-xs font-semibold uppercase tracking-wider text-rose-400 block mb-2 flex items-center gap-1">
+                                <span>New Risks</span>
+                              </span>
+                              <ul className="space-y-1.5 text-xs text-slate-300">
+                                {result.new_risks && result.new_risks.map((risk, i) => (
+                                  <li key={i} className="flex items-start gap-1.5">
+                                    <span className="text-rose-500 font-bold shrink-0">!</span>
+                                    <span>{risk}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div className="text-center py-12 max-w-sm mx-auto space-y-4">
+                      <div className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-slate-900 text-slate-500 border border-slate-800/85">
+                        <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                        </svg>
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-semibold text-slate-300">Awaiting Simulation Scenario</h4>
+                        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                          Configure a business model shift, funding change, or GTM scaling assumptions and run the model to view full comparative venture diligence analysis.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </>
         )}
       </div>
     </div>

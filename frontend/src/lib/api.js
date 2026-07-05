@@ -25,3 +25,5 @@ export const getReportPdf = async (reportData) => {
   }
   return api.get('/report/pdf', { responseType: 'blob' });
 };
+
+export const runSimulation = async (payload) => api.post('/simulate', payload);
