@@ -1,7 +1,6 @@
-from io import BytesIO
 from fastapi import FastAPI, File, UploadFile, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from typing import List, Dict, Any
 import os
@@ -32,10 +31,63 @@ app.add_middleware(
     allow_headers=['*'],
 )
 
-app.state.report: Dict[str, Any] = {}
-app.state.chat_history: List[Dict[str, str]] = []
-app.state.vector_store = SimpleVectorStore()
-app.state.session_id: str = ''
+# Custom SessionState implementation to isolate proposal-specific data per session
+from starlette.datastructures import State
+
+class SessionState(State):
+    def __init__(self, state: Dict[str, Any] | None = None):
+        super().__init__(state)
+        self.__dict__['sessions'] = {}
+        self.__dict__['current_session_id'] = ''
+
+    def __getattr__(self, key: str) -> Any:
+        if key == 'sessions':
+            return self.__dict__['sessions']
+        elif key == 'current_session_id':
+            return self.__dict__['current_session_id']
+        if key in ('report', 'chat_history', 'vector_store', 'session_id'):
+            session_id = self.__dict__['current_session_id']
+            if key == 'session_id':
+                return session_id
+            session_data = self.__dict__['sessions'].get(session_id)
+            if key == 'report':
+                return session_data['report'] if session_data else {}
+            elif key == 'chat_history':
+                return session_data['chat_history'] if session_data else []
+            elif key == 'vector_store':
+                return session_data['vector_store'] if session_data else None
+        try:
+            return self._state[key]
+        except KeyError:
+            message = "'{}' object has no attribute '{}'"
+            raise AttributeError(message.format(self.__class__.__name__, key))
+
+    def __setattr__(self, key: str, value: Any) -> None:
+        if key == 'sessions':
+            self.__dict__['sessions'] = value
+            return
+        elif key == 'current_session_id':
+            self.__dict__['current_session_id'] = value
+            return
+        if key in ('report', 'chat_history', 'vector_store', 'session_id'):
+            session_id = self.__dict__['current_session_id']
+            if key == 'session_id':
+                self.__dict__['current_session_id'] = value
+                return
+            if not session_id:
+                session_id = str(int(time.time() * 1000))
+                self.__dict__['current_session_id'] = session_id
+            if session_id not in self.__dict__['sessions']:
+                self.__dict__['sessions'][session_id] = {
+                    'report': {},
+                    'chat_history': [],
+                    'vector_store': None
+                }
+            self.__dict__['sessions'][session_id][key] = value
+            return
+        self._state[key] = value
+
+app.state = SessionState()
 
 CHAT_WELCOME_MESSAGE = (
     'New proposal loaded successfully. The previous chat session has been cleared. '
@@ -71,7 +123,6 @@ def _validate_proposal_text(text: str) -> None:
     ]
     business_score = sum(1 for term in business_indicators if term in lowered)
     resume_score = sum(1 for term in resume_indicators if term in lowered)
-    print(f'[VentureBoard] Document classifier — Business Score: {business_score}, Resume Score: {resume_score}')
     if resume_score > business_score:
         raise HTTPException(status_code=400, detail='Uploaded document appears to be a Resume or CV. Please upload a startup pitch deck or business plan.')
 
@@ -127,6 +178,29 @@ async def analyze(file: UploadFile = File(...)) -> Dict[str, Any]:
     if not file.filename or not file.filename.lower().endswith('.pdf'):
         raise HTTPException(status_code=400, detail='Please upload a valid PDF file.')
 
+    # ── Reset all session state before the new proposal run ──────────────
+    new_session_id = str(int(time.time() * 1000))  # ms-precision timestamp
+    app.state.sessions.clear()
+    app.state.session_id = new_session_id
+    
+    # Isolate the vector store for this session
+    app.state.vector_store = SimpleVectorStore(collection_name=f"ventureboard_{new_session_id}")
+    
+    # Clean up old session vector store files from disk
+    data_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'data'))
+    if os.path.exists(data_dir):
+        for fname in os.listdir(data_dir):
+            if fname.startswith('ventureboard_') and fname.endswith(('.json', '.json.tmp')):
+                if f"ventureboard_{new_session_id}" not in fname:
+                    try:
+                        os.unlink(os.path.join(data_dir, fname))
+                    except Exception:
+                        pass
+
+    app.state.report = {}
+    app.state.chat_history = []
+    # ────────────────────────────────────────────────────────────────────
+
     tmp_path = None
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix='.pdf') as tmp:
@@ -141,16 +215,6 @@ async def analyze(file: UploadFile = File(...)) -> Dict[str, Any]:
             text = '\n'.join(page.get_text() for page in doc)
 
         _validate_proposal_text(text)
-
-        # ── Reset all session state before the new proposal run ──────────────
-        # Clear the vector store so no chunks from the previous proposal bleed
-        # into the new session's RAG context or follow-up chat.
-        app.state.vector_store.clear()
-        app.state.report = {}
-        app.state.chat_history = []
-        new_session_id = str(int(time.time() * 1000))  # ms-precision timestamp
-        app.state.session_id = new_session_id
-        # ────────────────────────────────────────────────────────────────────
 
         report = run_diligence_pipeline(text, file.filename, vector_store=app.state.vector_store)
         app.state.report = report
@@ -557,29 +621,93 @@ def make_pdf(pdf_path: str, report: Dict[str, Any]) -> None:
     story.append(swot_table)
     story.append(Spacer(1, 15))
     
-    # 11. INVESTMENT RECOMMENDATION
+    # 11. SCORE BREAKDOWN
     story.append(PageBreak())
+    story.append(Paragraph("Score Breakdown", sec_heading))
+    score_bd = report.get('score_breakdown') or {}
+    # Also try nested location inside investment_committee
+    if not score_bd:
+        score_bd = (report.get('investment_committee') or {}).get('score_breakdown') or {}
+    inv_score = report.get('investment_score', 0) or score_bd.get('overall_investment_score', 0)
+    score_table_data = [
+        [Paragraph('<b>Category</b>', body), Paragraph('<b>Score</b>', body)],
+        [Paragraph('Market Analysis', body), Paragraph(f"{score_bd.get('market_analysis', report.get('market_analysis', {}).get('score', 'N/A'))}/100", body)],
+        [Paragraph('Finance Analysis', body), Paragraph(f"{score_bd.get('finance_analysis', report.get('finance_analysis', {}).get('score', 'N/A'))}/100", body)],
+        [Paragraph('Technology Analysis', body), Paragraph(f"{score_bd.get('technology_analysis', report.get('technology_analysis', {}).get('score', 'N/A'))}/100", body)],
+        [Paragraph('Competition Analysis', body), Paragraph(f"{score_bd.get('competition_analysis', report.get('competition_analysis', {}).get('score', 'N/A'))}/100", body)],
+        [Paragraph('Risk Assessment', body), Paragraph(f"{score_bd.get('risk_assessment', report.get('risk_assessment', {}).get('risk_score', 'N/A'))}/100", body)],
+        [Paragraph('<b>Overall Investment Score</b>', body), Paragraph(f'<b>{inv_score}/100</b>', body)],
+    ]
+    score_table = Table(score_table_data, colWidths=[350, 154])
+    score_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), HexColor('#1E293B')),
+        ('TEXTCOLOR', (0, 0), (-1, 0), HexColor('#FFFFFF')),
+        ('BACKGROUND', (0, -1), (-1, -1), HexColor('#EFF6FF')),
+        ('LINEBELOW', (0, 0), (-1, -2), 0.5, HexColor('#E2E8F0')),
+        ('BOX', (0, 0), (-1, -1), 1, HexColor('#CBD5E1')),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+        ('TOPPADDING', (0, 0), (-1, -1), 8),
+        ('LEFTPADDING', (0, 0), (-1, -1), 10),
+    ]))
+    story.append(score_table)
+    story.append(Spacer(1, 20))
+
+    # 12. INVESTMENT RECOMMENDATION
     story.append(Paragraph("Investment Recommendation", sec_heading))
     rec_val = report.get('investment_recommendation', 'Pending')
     story.append(Paragraph(f"<b>Recommendation Rating:</b> {html.escape(str(rec_val))}", body))
     story.append(Spacer(1, 10))
-    story.append(Paragraph("<b>Executive Summary & Diligence Findings:</b>", subsec_heading))
+    story.append(Paragraph("<b>Executive Summary &amp; Diligence Findings:</b>", subsec_heading))
     story.append(safe_p(report.get('executive_summary', 'No summary available.'), body))
     story.append(Spacer(1, 15))
-    
-    # 12. INVESTMENT SCORE
+
+    # 12a. RECOMMENDATION RATIONALE
+    rationale = report.get('recommendation_rationale') or {}
+    if not rationale:
+        rationale = (report.get('investment_committee') or {}).get('recommendation_rationale') or {}
+    if rationale:
+        story.append(Paragraph("Recommendation Rationale", sec_heading))
+
+        pos_factors = rationale.get('positive_factors') or []
+        if pos_factors:
+            story.append(Paragraph('<b>Positive Factors</b>', subsec_heading))
+            for pf in pos_factors:
+                story.append(Paragraph(f'&bull; {html.escape(str(pf))}', bullet))
+            story.append(Spacer(1, 8))
+
+        concerns = rationale.get('concerns') or []
+        if concerns:
+            story.append(Paragraph('<b>Concerns</b>', subsec_heading))
+            for cn in concerns:
+                story.append(Paragraph(f'&bull; {html.escape(str(cn))}', bullet))
+            story.append(Spacer(1, 8))
+
+        reason_score = rationale.get('reason_for_score', '')
+        if reason_score:
+            story.append(Paragraph('<b>Reason for Score</b>', subsec_heading))
+            story.append(safe_p(reason_score, body))
+            story.append(Spacer(1, 8))
+
+        reason_rec = rationale.get('reason_for_recommendation', '')
+        if reason_rec:
+            story.append(Paragraph('<b>Reason for Recommendation</b>', subsec_heading))
+            story.append(safe_p(reason_rec, body))
+
+        story.append(Spacer(1, 15))
+
+    # 13. INVESTMENT SCORE
     story.append(Paragraph("Investment Score", sec_heading))
-    inv_score = report.get('investment_score', 0)
     story.append(Paragraph(f"The overall calculated Investment Score based on downstream agent reports is <b>{inv_score}/100</b>.", body))
     story.append(Spacer(1, 15))
     
-    # 13. CONFIDENCE SCORE
+    # 14. CONFIDENCE SCORE
     story.append(Paragraph("Confidence Score", sec_heading))
     conf_score = report.get('confidence_score', 0)
     story.append(Paragraph(f"The diligence Confidence Score reflecting the completeness of input materials is <b>{conf_score}%</b>.", body))
     story.append(Spacer(1, 15))
     
-    # 14. ACTION PLAN
+    # 15. ACTION PLAN
     story.append(Paragraph("Action Plan", sec_heading))
     action_plan_list = comm_data.get('action_plan') or []
     if action_plan_list:
@@ -592,7 +720,6 @@ def make_pdf(pdf_path: str, report: Dict[str, Any]) -> None:
 
 
 def cleanup_temp_file(pdf_path: str):
-    import time
     for _ in range(5):
         try:
             if os.path.exists(pdf_path):

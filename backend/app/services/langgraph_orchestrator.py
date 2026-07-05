@@ -14,7 +14,22 @@ from app.services.vector_store import SimpleVectorStore
 
 class AgentState(dict):
     """Represents the shared workflow state."""
-    pass
+    
+    def __init__(self, initial_data: Dict[str, Any] | None = None):
+        super().__init__()
+        self['proposal_text'] = ''
+        self['vector_store'] = None
+        self['proposal_summary'] = {}
+        self['research_summary'] = {}
+        self['market_analysis'] = {}
+        self['finance_analysis'] = {}
+        self['technology_analysis'] = {}
+        self['competition_analysis'] = {}
+        self['risk_assessment'] = {}
+        self['investment_committee'] = {}
+        
+        if initial_data:
+            self.update(initial_data)
 
 
 class StateGraph:

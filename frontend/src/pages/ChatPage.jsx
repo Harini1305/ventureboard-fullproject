@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { postChat } from '../lib/api';
+import { Link } from 'react-router-dom';
+import { postChat, getReport } from '../lib/api';
 
 const DEFAULT_WELCOME = 'I can answer questions using the proposal, research summary, and executive report context.';
 
@@ -9,29 +10,79 @@ export default function ChatPage() {
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  // Track the active session so we can detect when a new upload has happened.
+  const [analysisRunning, setAnalysisRunning] = useState(false);
   const sessionIdRef = useRef(localStorage.getItem('ventureboard_session_id') || '');
 
   useEffect(() => {
-    // Check whether a new proposal was just uploaded.
+    let interval;
+
+    const checkStatus = async () => {
+      try {
+        const response = await getReport();
+        if (response?.data && response.data.proposal_summary && Object.keys(response.data).length > 5) {
+          localStorage.removeItem('ventureboard_analysis_running');
+          localStorage.setItem('ventureboard_report', JSON.stringify(response.data));
+          setAnalysisRunning(false);
+          
+          const welcome = localStorage.getItem('ventureboard_chat_welcome') || DEFAULT_WELCOME;
+          const freshHistory = [{ role: 'assistant', content: welcome }];
+          setMessages(freshHistory);
+          localStorage.setItem('ventureboard_chat_history', JSON.stringify(freshHistory));
+          localStorage.removeItem('ventureboard_chat_welcome');
+          sessionIdRef.current = localStorage.getItem('ventureboard_session_id') || '';
+          
+          if (interval) clearInterval(interval);
+        }
+      } catch (error) {
+        console.error(error);
+      }
+    };
+
+    const isRunning = localStorage.getItem('ventureboard_analysis_running') === 'true';
+    if (isRunning) {
+      setAnalysisRunning(true);
+      setMessages([]);
+      interval = setInterval(checkStatus, 3000);
+      checkStatus();
+      return () => {
+        if (interval) clearInterval(interval);
+      };
+    }
+
     const welcome = localStorage.getItem('ventureboard_chat_welcome');
     if (welcome) {
-      // New upload detected — start a completely fresh session with the welcome message.
       const freshHistory = [{ role: 'assistant', content: welcome }];
       setMessages(freshHistory);
       localStorage.setItem('ventureboard_chat_history', JSON.stringify(freshHistory));
-      // Consume the welcome flag so it only fires once per upload.
       localStorage.removeItem('ventureboard_chat_welcome');
-      // Update sessionIdRef to the latest session.
       sessionIdRef.current = localStorage.getItem('ventureboard_session_id') || '';
     } else {
-      // Restore the existing session history (same proposal, page reload).
       const stored = localStorage.getItem('ventureboard_chat_history');
       if (stored) {
         setMessages(JSON.parse(stored));
       }
     }
   }, []);
+
+  if (analysisRunning) {
+    return (
+      <div className="min-h-screen bg-slate-950 p-6 text-slate-100 lg:p-8 flex items-center justify-center">
+        <div className="max-w-md w-full rounded-3xl border border-slate-800 bg-slate-900/80 p-8 text-center shadow-2xl shadow-cyan-950/20 animate-fade-in">
+          <div className="relative flex h-20 w-20 mx-auto items-center justify-center rounded-full bg-cyan-950 text-cyan-400 border border-cyan-500/30 mb-6">
+            <div className="absolute inset-0 rounded-full border-4 border-t-cyan-400 border-r-transparent border-b-transparent border-l-transparent animate-spin" />
+            <div className="h-4 w-4 rounded-full bg-cyan-400 animate-pulse" />
+          </div>
+          <h1 className="text-2xl font-semibold text-white mb-3">Analysis in Progress</h1>
+          <p className="text-slate-400 text-sm leading-relaxed mb-6">
+            Running autonomous diligence agents to evaluate pitch deck narrative, financials, technology stack, and market conditions.
+          </p>
+          <Link to="/analysis" className="inline-block rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-medium text-slate-950 hover:bg-cyan-400 transition">
+            View Pipeline Status
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const persist = (nextMessages) => {
     setMessages(nextMessages);

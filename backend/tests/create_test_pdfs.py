@@ -43,41 +43,41 @@ Market Traction:
 """
 
 # ─────────────────────────────────────────────────────────────────
-# PITCH DECK 2 – Green Energy / CleanTech startup
+# PITCH DECK 2 – Airbnb-like Travel startup
 # ─────────────────────────────────────────────────────────────────
-PITCH_2 = """SolarGrid Pro – Decentralizing Renewable Energy Distribution
+PITCH_2 = """WanderStay – Peer-to-Peer Boutique Travel Accommodations Marketplace
 
-SolarGrid Pro is a marketplace platform connecting distributed solar energy producers with commercial energy consumers.
+WanderStay is a peer-to-peer travel marketplace connecting travelers with unique local home stays and boutique accommodations.
 
 Problem:
-Small solar farm operators and commercial businesses both lose money due to grid inefficiencies. Businesses pay 30–50% premium for green energy certificates that don't represent real-time renewable power, while independent solar producers struggle to sell surplus energy at fair market prices.
+Traditional hotel chains lack local cultural experiences and are overpriced, while current home-sharing platforms face rising cleaning fees, inconsistent quality, and regulatory crackdowns in major travel destinations.
 
 Solution:
-SolarGrid Pro operates a real-time peer-to-peer energy marketplace using blockchain-based energy contracts. Commercial buyers purchase verified green kilowatt-hours directly from local solar producers at transparent, dynamic prices — cutting costs by 22% versus utility rates.
+WanderStay operates a curated peer-to-peer home accommodation marketplace. All listings are verified by local community ambassadors, with transparent pricing (zero hidden cleaning fees) and a smart insurance contract protecting hosts and guests automatically.
 
 Business Model:
-Two-sided marketplace model. Producers list solar capacity; businesses place energy purchase orders. SolarGrid Pro earns a 4% platform transaction fee on every energy contract executed.
+Two-sided marketplace model. WanderStay charges a 12% booking commission from guests and a 3% service fee from hosts on every booking.
 
 Revenue Model:
-Transaction-based fee model. With $180 million in energy volume projected for Year 2, platform revenue reaches $7.2 million. Additional $1.4 million from premium data analytics subscriptions for grid operators and utilities.
+Commission-based transaction model. With $220 million in booking volume projected for Year 2, platform revenue reaches $33 million. Additional revenue from WanderStay experiences and tour partnerships.
 
 Target Market:
-Commercial and industrial energy buyers consuming 500 MWh or more annually. Independent solar producers with 1–50 MW of installed capacity in the US Sun Belt and European solar markets. TAM of $220 billion in commercial electricity procurement by 2030.
+Millennial and Gen-Z travelers seeking authentic travel experiences in urban and coastal destinations. TAM of $140 billion in boutique travel lodging.
 
 Technology:
-Ethereum-based smart contracts for automated energy settlement. Real-time IoT sensor integration with solar inverters for production verification. AI-powered demand forecasting engine reduces prediction error to under 3%. Mobile and web marketplace dashboard.
+React and React Native marketplace apps. AI-powered search and dynamic pricing matching algorithms. Secure payments integration via Stripe. Automated host compliance checklist based on local municipal rules.
 
 Unique Value Proposition:
-SolarGrid Pro is the first regulated energy marketplace to offer real-time provenance tracking of renewable kilowatt-hours through blockchain settlement, ensuring buyers receive actual green energy — not just certificates — at 22% below utility pricing.
+WanderStay is the only home-sharing platform with 100% verified listings by local ambassadors, guaranteeing quality, and a strict no-hidden-fees booking policy.
 
 Competitors:
-LO3 Energy, WePower, traditional utilities like Duke Energy and Enel, and PPA (Power Purchase Agreement) brokers.
+Airbnb, Booking.com, Vrbo, Sonder, and traditional hotel booking sites.
 
 Funding Required:
-$8 million seed round to expand marketplace operations across 6 US states, achieve FERC market certification, and onboard 500 commercial buyers and 120 solar producers in Year 1.
+$8 million seed round to expand host recruitment in 15 major European and US cities, obtain local operator licensing, and expand marketing campaigns to reach 300,000 active guests.
 
 Market Traction:
-Pilot launched in Texas and Arizona with 28 commercial buyers and 14 solar producers. $4.2 million in energy transactions executed to date. Average buyer cost reduction of 19% confirmed. Letters of intent from 3 utilities for grid data partnership.
+Active pilot in Lisbon and Barcelona with 850 hosts and 14,000 completed bookings. Average guest rating of 4.85 stars. Positive unit economics achieved with 34% repeat guest bookings.
 """
 
 OUT_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
@@ -119,7 +119,7 @@ def make_pdf(text: str, path: str):
 
 if __name__ == "__main__":
     p1 = os.path.join(OUT_DIR, "pitch_mediscan_ai.pdf")
-    p2 = os.path.join(OUT_DIR, "pitch_solargrid_pro.pdf")
+    p2 = os.path.join(OUT_DIR, "pitch_wanderstay_travel.pdf")
     make_pdf(PITCH_1, p1)
     make_pdf(PITCH_2, p2)
     print("Done.")

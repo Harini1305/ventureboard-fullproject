@@ -5,3 +5,7 @@ pymupdf==1.24.11
 requests==2.32.2
 pydantic==2.9.0
 reportlab==4.2.0
+langchain-openai==0.3.33
+python-dotenv==1.2.2
+duckduckgo-search==8.1.1
+pytest==9.1.1

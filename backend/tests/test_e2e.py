@@ -33,7 +33,7 @@ BASE_URL = "http://127.0.0.1:8000"
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 
 PITCH1 = FIXTURES / "pitch_mediscan_ai.pdf"
-PITCH2 = FIXTURES / "pitch_solargrid_pro.pdf"
+PITCH2 = FIXTURES / "pitch_wanderstay_travel.pdf"
 
 # ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -99,7 +99,7 @@ def reports(health_check):
     r1 = analyze(PITCH1)
     print("[E2E] Proposal 1 complete.")
 
-    print("[E2E] Analyzing Proposal 2 - SolarGrid Pro...")
+    print("[E2E] Analyzing Proposal 2 - WanderStay...")
     r2 = analyze(PITCH2)
     print("[E2E] Proposal 2 complete.")
     return r1, r2
@@ -361,7 +361,7 @@ class TestPDFDownload:
         page_count = doc.page_count  # capture before closing
         assert page_count >= 1, "PDF has no pages"
         full_text = "\n".join(page.get_text() for page in doc)
-        assert "SolarGrid" in full_text or "INVESTMENT" in full_text, (
+        assert "WanderStay" in full_text or "INVESTMENT" in full_text, (
             f"Expected startup name in PDF text, got snippet: {full_text[:400]}"
         )
         doc.close()

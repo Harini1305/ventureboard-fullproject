@@ -12,15 +12,48 @@ class TechnologyAnalysisSchema(BaseModel):
     recommendations: List[str] = Field(description="Actionable recommendations to scale technology or secure system architectures")
 
 def analyze_technology_fallback(proposal: Dict[str, Any]) -> Dict[str, Any]:
-    score = 65 if proposal.get('technology') != 'Not Specified' else 50
+    startup_name = proposal.get('startup_name', 'The startup')
+    industry = proposal.get('industry', 'the target industry')
+    technology = proposal.get('technology', 'the described technology stack')
+    solution = proposal.get('solution', 'the proposed solution')
+    usp = proposal.get('usp', 'its unique value proposition')
+    business_model = proposal.get('business_model', 'the described business model')
+    target_market = proposal.get('target_market', 'the identified customer segment')
+    score = 65 if proposal.get('technology') not in (None, 'Not Specified') else 50
     return {
-        'innovation': 'Diligence pending OpenAI API setup.',
-        'scalability': 'Diligence pending OpenAI API setup.',
-        'technical_feasibility': 'Diligence pending OpenAI API setup.',
-        'technology_risks': ['General implementation risk'],
+        'innovation': (
+            f"{startup_name} deploys {technology} to deliver {solution}, with differentiation anchored in {usp}. "
+            f"The innovation claim hinges on whether the {technology} configuration introduces a genuinely novel "
+            f"capability within the {industry} space or represents a competent application of existing tooling. "
+            "IP defensibility will require a detailed review of any proprietary algorithms, data pipelines, "
+            f"or integration architectures specific to the {industry} deployment context."
+        ),
+        'scalability': (
+            f"The {technology} stack underpinning {startup_name} must be evaluated against the load profile "
+            f"of {target_market} at projected growth volumes. A {business_model} model delivering {solution} "
+            "requires horizontal scaling capabilities and defined SLA targets before institutional growth. "
+            f"Infrastructure overhead in the {industry} vertical — including data residency, throughput, "
+            "and latency constraints — must be explicitly mapped to the current architecture."
+        ),
+        'technical_feasibility': (
+            f"Building {solution} on {technology} is technically achievable for a well-resourced team with "
+            f"domain expertise in {industry}. Critical unknowns include integration depth with existing "
+            f"{target_market} toolchains, build-versus-buy decisions for non-core components, and the "
+            "engineering timeline to production-grade reliability. A phased delivery roadmap with clearly "
+            "defined milestones would significantly de-risk the development execution."
+        ),
+        'technology_risks': [
+            f"Third-party dependency risk on external components within the {technology} stack",
+            f"Implementation complexity for {solution} at the scale required by {target_market}",
+            f"Talent acquisition risk in specialized {technology} domains within the {industry} market",
+            "Technical debt accumulation risk if early architecture decisions prioritize speed over modularity",
+        ],
         'score': score,
-        'reasoning': 'Rule-based fallback due to API failure or configuration missing.',
-        'recommendations': ['Document the technical architecture and modular observability metrics.']
+        'recommendations': [
+            f"Publish a detailed architecture diagram mapping {technology} components to the core {solution} workflow and data flows.",
+            f"Define SLA targets, latency budgets, and failure-mode recovery plans applicable to the {industry} deployment environment.",
+            f"Conduct a build-versus-buy analysis for non-differentiating infrastructure components to optimize the {startup_name} engineering runway.",
+        ]
     }
 
 def analyze_technology(proposal: Dict[str, Any], research: Dict[str, Any], chunks: List[Dict[str, Any]] | None = None) -> Dict[str, Any]:

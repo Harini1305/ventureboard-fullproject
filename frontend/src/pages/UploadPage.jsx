@@ -8,7 +8,7 @@ export default function UploadPage() {
   const [error, setError] = useState('');
   const navigate = useNavigate();
 
-  const handleSubmit = async (event) => {
+  const handleSubmit = (event) => {
     event.preventDefault();
     if (!file) {
       setError('Please choose a PDF pitch deck.');
@@ -20,35 +20,15 @@ export default function UploadPage() {
       return;
     }
 
-    setLoading(true);
-    setError('');
+    // Immediately clear all previous proposal data from local storage to start a clean session
+    localStorage.removeItem('ventureboard_report');
+    localStorage.removeItem('ventureboard_last_uploaded');
+    localStorage.removeItem('ventureboard_chat_history');
+    localStorage.removeItem('ventureboard_session_id');
+    localStorage.removeItem('ventureboard_chat_welcome');
+    localStorage.setItem('ventureboard_analysis_running', 'true');
 
-    try {
-      const response = await uploadPitchDeck(file);
-      if (response?.data?.ok) {
-        // Persist report for the report/analysis pages
-        localStorage.setItem('ventureboard_report', JSON.stringify(response.data.report));
-        localStorage.setItem('ventureboard_last_uploaded', file.name);
-
-        // Reset chat session: clear old history and store the new session token
-        // and welcome message so ChatPage can detect the boundary.
-        localStorage.removeItem('ventureboard_chat_history');
-        localStorage.setItem('ventureboard_session_id', response.data.session_id || '');
-        localStorage.setItem(
-          'ventureboard_chat_welcome',
-          response.data.chat_welcome ||
-            'New proposal loaded successfully. The previous chat session has been cleared. You can now ask questions about the current startup proposal.'
-        );
-
-        navigate('/analysis');
-      } else {
-        setError('The analysis could not be completed.');
-      }
-    } catch (err) {
-      setError(err?.response?.data?.detail || 'Upload failed.');
-    } finally {
-      setLoading(false);
-    }
+    navigate('/analysis', { state: { file } });
   };
 
   return (
