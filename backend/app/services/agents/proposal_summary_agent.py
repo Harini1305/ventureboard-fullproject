@@ -3,7 +3,7 @@ from typing import Dict, Any
 from pydantic import BaseModel, Field
 from app.services.llm_config import get_llm
 
-NOT_SPECIFIED = 'Not Specified'
+NOT_SPECIFIED = 'Not specified in the uploaded proposal.'
 
 
 class ProposalSummarySchema(BaseModel):
@@ -96,7 +96,7 @@ def summarize_proposal(proposal_text: str) -> Dict[str, Any]:
         prompt = (
             "You are a startup diligence expert. Analyze the uploaded startup pitch deck or business plan text. "
             "Extract the requested structured metadata. If a field is missing or cannot be identified from the text, "
-            "output 'Not Specified' for that field. Never invent values.\n\n"
+            "output 'Not specified in the uploaded proposal.' for that field. Never invent values.\n\n"
             "Keep each field extremely concise (1-2 sentences maximum, under 25 words per field). "
             "The entire summary must be under 250 words in total.\n\n"
             f"Document Content:\n{proposal_text}"

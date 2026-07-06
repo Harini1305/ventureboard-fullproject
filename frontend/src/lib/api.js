@@ -27,3 +27,5 @@ export const getReportPdf = async (reportData) => {
 };
 
 export const runSimulation = async (payload) => api.post('/simulate', payload);
+export const getAuditTrail = async () => api.get('/audit-trail');
+export const getObservability = async () => api.get('/observability');

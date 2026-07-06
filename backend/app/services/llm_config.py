@@ -136,7 +136,7 @@ def format_proposal_summary(proposal: Dict[str, Any], max_words: int = 250) -> s
     parts = []
     for label, key in keys:
         val = proposal.get(key)
-        if val and val != "Not Specified":
+        if val and val not in ("Not Specified", "Not specified in the uploaded proposal."):
             parts.append(f"- {label}: {val}")
             
     summary_str = "\n".join(parts)
@@ -157,33 +157,33 @@ def format_research_summary(research: Dict[str, Any], max_words: int = 300) -> s
     
     # Try active fields first
     market_size = research.get("market_size")
-    if market_size and market_size != "Not Specified":
+    if market_size and market_size not in ("Not Specified", "Not specified in the uploaded proposal."):
         parts.append(f"Market Size: {market_size}")
         
     trends = research.get("trends") or research.get("market_trends")
     if trends and isinstance(trends, list):
-        trends = [t for t in trends if t and t != "Not Specified"]
+        trends = [t for t in trends if t and t not in ("Not Specified", "Not specified in the uploaded proposal.")]
         if trends:
             parts.append("Market & Industry Trends:\n" + "\n".join(f"- {t}" for t in trends))
             
     competitors = research.get("competitors")
     if competitors and isinstance(competitors, list):
-        competitors = [c for c in competitors if c and c != "Not Specified"]
+        competitors = [c for c in competitors if c and c not in ("Not Specified", "Not specified in the uploaded proposal.")]
         if competitors:
             parts.append("Key Competitors:\n" + "\n".join(f"- {c}" for c in competitors))
             
     regulations = research.get("regulations")
-    if regulations and regulations != "Not Specified":
+    if regulations and regulations not in ("Not Specified", "Not specified in the uploaded proposal."):
         parts.append(f"Regulations & Compliance: {regulations}")
         
     funding_trends = research.get("funding_trends") or research.get("recent_funding")
-    if funding_trends and funding_trends != "Not Specified":
+    if funding_trends and funding_trends not in ("Not Specified", "Not specified in the uploaded proposal."):
         parts.append(f"Funding Trends: {funding_trends}")
         
     # If everything is empty, try industry_overview
     if not parts:
         industry_overview = research.get("industry_overview")
-        if industry_overview and industry_overview != "Not Specified":
+        if industry_overview and industry_overview not in ("Not Specified", "Not specified in the uploaded proposal."):
             parts.append(f"Industry Overview: {industry_overview}")
             
     research_str = "\n\n".join(parts)

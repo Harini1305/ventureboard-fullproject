@@ -15,6 +15,10 @@ class ChromaDB:
         self._lock = threading.RLock()
         os.makedirs(self._data_dir, exist_ok=True)
         
+        self.retrieved_chunks_count = 0
+        self.total_embedding_time = 0.0
+        self.total_retrieval_time = 0.0
+        
         if collection_name.startswith('ventureboard_'):
             ChromaDB._current_collection = collection_name
             self._cleanup_old_collections()
@@ -68,6 +72,7 @@ class ChromaDB:
                 time.sleep(0.1)
 
     def add_documents(self, documents: List[Dict[str, Any]]) -> None:
+        t0 = time.time()
         with self._lock:
             existing = self._read_documents()
             
@@ -90,6 +95,7 @@ class ChromaDB:
 
             existing.extend(documents)
             self._write_documents(existing)
+        self.total_embedding_time += (time.time() - t0)
 
     def clear(self) -> None:
         """Wipe all stored documents so the next proposal starts with a blank slate."""
@@ -97,6 +103,7 @@ class ChromaDB:
             self._write_documents([])
 
     def search(self, query: str, limit: int = 5) -> List[Dict[str, Any]]:
+        t0 = time.time()
         with self._lock:
             documents = self._read_documents()
             query_words = [w.lower() for w in re.findall(r'\w+', query) if len(w) > 2]
@@ -110,7 +117,10 @@ class ChromaDB:
                 scored_docs.append((score, doc))
             
             scored_docs.sort(key=lambda x: x[0], reverse=True)
-            return [doc for score, doc in scored_docs[:limit]]
+            results = [doc for score, doc in scored_docs[:limit]]
+            self.retrieved_chunks_count += len(results)
+            self.total_retrieval_time += (time.time() - t0)
+            return results
 
 
 class SimpleVectorStore(ChromaDB):

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getReport, getReportPdf, runSimulation } from '../lib/api';
+import { getReport, getReportPdf, runSimulation, getAuditTrail, getObservability } from '../lib/api';
 import Card from '../components/Card';
 import LoadingSpinner from '../components/LoadingSpinner';
+import ChartCard from '../components/ChartCard';
 
 const timeline = ['Uploading PDF', 'Extracting Text', 'Creating Embeddings', 'Researching Market', 'Running AI Agents', 'Generating Report', 'Completed'];
 
@@ -63,6 +64,9 @@ export default function DashboardPage() {
   const [scenarioValue, setScenarioValue] = useState('');
   const [simulating, setSimulating] = useState(false);
   const [simError, setSimError] = useState('');
+  const [auditTrail, setAuditTrail] = useState([]);
+  const [observabilityStats, setObservabilityStats] = useState(null);
+  const [loadingObservability, setLoadingObservability] = useState(false);
 
   const sessionId = localStorage.getItem('ventureboard_session_id') || 'default';
 
@@ -105,6 +109,16 @@ export default function DashboardPage() {
         localStorage.setItem(`ventureboard_simulations_${sessionId}`, JSON.stringify(updatedSims));
         setSelectedSimId(newSim.id);
         setScenarioValue('');
+
+        // Also update report with audit_trail if returned
+        if (response.data.audit_trail) {
+          setAuditTrail(response.data.audit_trail);
+          if (report) {
+            const updatedReport = { ...report, audit_trail: response.data.audit_trail };
+            setReport(updatedReport);
+            localStorage.setItem('ventureboard_report', JSON.stringify(updatedReport));
+          }
+        }
       } else {
         setSimError('Failed to run simulation.');
       }
@@ -132,6 +146,71 @@ export default function DashboardPage() {
       localStorage.removeItem(`ventureboard_simulations_${sessionId}`);
     }
   };
+
+  const handleDownloadReport = async () => {
+    await downloadReport(report);
+    // After downloading, fetch the audit trail to log "PDF Generation"
+    try {
+      const response = await getAuditTrail();
+      if (response?.data?.audit_trail && response.data.audit_trail.length > 0) {
+        setAuditTrail(response.data.audit_trail);
+        if (report) {
+          const updatedReport = { ...report, audit_trail: response.data.audit_trail };
+          setReport(updatedReport);
+          localStorage.setItem('ventureboard_report', JSON.stringify(updatedReport));
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const fetchObservabilityStats = async () => {
+    setLoadingObservability(true);
+    try {
+      const response = await getObservability();
+      if (response?.data) {
+        setObservabilityStats(response.data);
+      }
+    } catch (error) {
+      console.error('Failed to fetch observability stats:', error);
+    } finally {
+      setLoadingObservability(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'observability') {
+      fetchObservabilityStats();
+    }
+  }, [activeTab, report, auditTrail]);
+
+  useEffect(() => {
+    if (report?.audit_trail) {
+      setAuditTrail(report.audit_trail);
+    }
+  }, [report]);
+
+  useEffect(() => {
+    if (activeTab === 'audit_trail') {
+      const fetchAuditTrail = async () => {
+        try {
+          const response = await getAuditTrail();
+          if (response?.data?.audit_trail && response.data.audit_trail.length > 0) {
+            setAuditTrail(response.data.audit_trail);
+            if (report) {
+              const updatedReport = { ...report, audit_trail: response.data.audit_trail };
+              setReport(updatedReport);
+              localStorage.setItem('ventureboard_report', JSON.stringify(updatedReport));
+            }
+          }
+        } catch (error) {
+          console.error('Failed to fetch audit trail:', error);
+        }
+      };
+      fetchAuditTrail();
+    }
+  }, [activeTab, report]);
 
   useEffect(() => {
     let interval;
@@ -318,7 +397,7 @@ export default function DashboardPage() {
           </div>
           <div className="flex flex-wrap gap-3">
             <Link to="/upload" className="rounded-xl bg-cyan-500 px-4 py-2 font-medium text-slate-950">Analyze New Deck</Link>
-            <button onClick={() => downloadReport(report)} className="rounded-xl border border-slate-700 px-4 py-2 font-medium text-slate-200">Download PDF</button>
+            <button onClick={handleDownloadReport} className="rounded-xl border border-slate-700 px-4 py-2 font-medium text-slate-200">Download PDF</button>
           </div>
         </div>
 
@@ -351,6 +430,32 @@ export default function DashboardPage() {
               >
                 Scenario Simulator
                 {activeTab === 'simulator' && (
+                  <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-cyan-400" />
+                )}
+              </button>
+              <button
+                onClick={() => setActiveTab('audit_trail')}
+                className={`pb-3 text-sm font-semibold transition-all relative ${
+                  activeTab === 'audit_trail'
+                    ? 'text-cyan-400 font-bold'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Audit Trail
+                {activeTab === 'audit_trail' && (
+                  <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-cyan-400" />
+                )}
+              </button>
+              <button
+                onClick={() => setActiveTab('observability')}
+                className={`pb-3 text-sm font-semibold transition-all relative ${
+                  activeTab === 'observability'
+                    ? 'text-cyan-400 font-bold'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Observability
+                {activeTab === 'observability' && (
                   <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-cyan-400" />
                 )}
               </button>
@@ -523,7 +628,7 @@ export default function DashboardPage() {
               </div>
             </div>
           </div>
-        ) : (
+        ) : activeTab === 'simulator' ? (
           <div className="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 space-y-6 animate-fade-in">
               <div>
                 <h2 className="text-xl font-semibold text-white">Investment Scenario Simulator</h2>
@@ -813,6 +918,499 @@ export default function DashboardPage() {
                   )}
                 </div>
               </div>
+            </div>
+          ) : activeTab === 'audit_trail' ? (
+            <div className="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 space-y-6 animate-fade-in">
+              <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+                <div>
+                  <h2 className="text-xl font-semibold text-white">System Audit Trail</h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Immutable ledger of agent executions, workflow tasks, and client-side interactions for the active session.
+                  </p>
+                </div>
+                <button
+                  onClick={async () => {
+                    try {
+                      const response = await getAuditTrail();
+                      if (response?.data?.audit_trail) {
+                        setAuditTrail(response.data.audit_trail);
+                      }
+                    } catch (e) {
+                      console.error(e);
+                    }
+                  }}
+                  className="rounded-xl border border-slate-800 bg-slate-950 px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-900 hover:border-slate-700 transition"
+                >
+                  Refresh Log
+                </button>
+              </div>
+
+              {auditTrail.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-20 text-center border border-dashed border-slate-800/80 rounded-2xl bg-slate-950/30 p-6">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-900 text-slate-500 border border-slate-800 mb-4">
+                    <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                    </svg>
+                  </div>
+                  <h4 className="text-sm font-semibold text-slate-300">No Logs Found</h4>
+                  <p className="text-xs text-slate-500 mt-1 max-w-sm leading-relaxed">
+                    No execution logs have been generated for this session yet. Upload a startup pitch deck to start tracking autonomous agent execution.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/50">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-800 bg-slate-950 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                          <th className="py-4 px-6">Timestamp</th>
+                          <th className="py-4 px-6">Agent / Process Name</th>
+                          <th className="py-4 px-6">Execution Time</th>
+                          <th className="py-4 px-6 text-center">Status</th>
+                          <th className="py-4 px-6 text-center">Outcome</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/80 text-sm">
+                        {auditTrail.map((log, idx) => {
+                          const isSuccess = log.success;
+                          const dateStr = log.timestamp
+                            ? new Date(log.timestamp).toLocaleString()
+                            : '—';
+                          
+                          let icon = (
+                            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                          );
+                          if (log.agent_name.includes('Upload')) {
+                            icon = (
+                              <svg className="h-4 w-4 text-cyan-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                              </svg>
+                            );
+                          } else if (log.agent_name.includes('Agent') || log.agent_name.includes('Committee')) {
+                            icon = (
+                              <svg className="h-4 w-4 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+                              </svg>
+                            );
+                          } else if (log.agent_name.includes('PDF')) {
+                            icon = (
+                              <svg className="h-4 w-4 text-rose-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                              </svg>
+                            );
+                          } else if (log.agent_name.includes('Simulator')) {
+                            icon = (
+                              <svg className="h-4 w-4 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+                              </svg>
+                            );
+                          } else if (log.agent_name.includes('Chat')) {
+                            icon = (
+                              <svg className="h-4 w-4 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                              </svg>
+                            );
+                          }
+
+                          return (
+                            <tr key={idx} className="hover:bg-slate-905 transition-colors border-b border-slate-900 last:border-0">
+                              <td className="py-4 px-6 text-xs text-slate-500 font-mono">{dateStr}</td>
+                              <td className="py-4 px-6 font-medium text-slate-200">
+                                <div className="flex items-center gap-3">
+                                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-900 border border-slate-800">
+                                    {icon}
+                                  </span>
+                                  <span>{log.agent_name}</span>
+                                </div>
+                              </td>
+                              <td className="py-4 px-6 text-xs text-slate-400 font-mono">
+                                <div className="flex items-center gap-1.5">
+                                  <svg className="h-3.5 w-3.5 text-slate-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                  </svg>
+                                  <span>{log.execution_time}</span>
+                                </div>
+                              </td>
+                              <td className="py-4 px-6 text-center">
+                                <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold border ${
+                                  log.status === 'Completed'
+                                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                    : log.status === 'Failed'
+                                    ? 'bg-rose-500/10 text-rose-400 border-rose-500/20'
+                                    : 'bg-amber-500/10 text-amber-400 border-amber-500/20 animate-pulse'
+                                }`}>
+                                  <span className={`h-1.5 w-1.5 rounded-full ${
+                                    log.status === 'Completed'
+                                      ? 'bg-emerald-400'
+                                      : log.status === 'Failed'
+                                      ? 'bg-rose-400'
+                                      : 'bg-amber-400'
+                                  }`} />
+                                  {log.status}
+                                </span>
+                              </td>
+                              <td className="py-4 px-6 text-center">
+                                <span className={`inline-flex items-center rounded-xl px-2.5 py-1 text-xs font-bold leading-none ${
+                                  isSuccess
+                                    ? 'bg-emerald-950/20 text-emerald-400 border border-emerald-500/15'
+                                    : 'bg-rose-950/20 text-rose-400 border border-rose-500/15'
+                                }`}>
+                                  {isSuccess ? 'Success' : 'Failure'}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-3xl border border-slate-800 bg-slate-900/80 p-6 space-y-6 animate-fade-in">
+              <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+                <div>
+                  <h2 className="text-xl font-semibold text-white">System Observability</h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Real-time monitoring of LLM metrics, token retrieval, embeddings database, and agent performance.
+                  </p>
+                </div>
+                <button
+                  onClick={fetchObservabilityStats}
+                  disabled={loadingObservability}
+                  className="rounded-xl border border-slate-800 bg-slate-950 px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-900 hover:border-slate-700 transition disabled:opacity-50"
+                >
+                  {loadingObservability ? 'Refreshing...' : 'Refresh Metrics'}
+                </button>
+              </div>
+
+              {!observabilityStats ? (
+                <div className="flex flex-col items-center justify-center py-20 text-center border border-dashed border-slate-800/80 rounded-2xl bg-slate-950/30 p-6">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-900 text-slate-500 border border-slate-800 mb-4 animate-pulse">
+                    <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 002 2h2a2 2 0 002-2z" />
+                    </svg>
+                  </div>
+                  <h4 className="text-sm font-semibold text-slate-300">Awaiting Diligence Session</h4>
+                  <p className="text-xs text-slate-500 mt-1 max-w-sm leading-relaxed">
+                    No observability metrics are active. Upload a pitch deck to trigger agent execution and generate telemetry data.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  {/* LLM & Performance Grid */}
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    {/* LLM Provider */}
+                    <div className="rounded-2xl border border-slate-800 bg-slate-950/45 p-4.5">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">LLM Provider</span>
+                      <span className="text-xl font-bold text-indigo-400 mt-2 block">{observabilityStats.llm_provider}</span>
+                      <span className="text-[10px] text-slate-600 block mt-1">API Integration</span>
+                    </div>
+
+                    {/* Active Model */}
+                    <div className="rounded-2xl border border-slate-800 bg-slate-950/45 p-4.5">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Active Model</span>
+                      <span className="text-sm font-bold text-slate-300 mt-3.5 block truncate" title={observabilityStats.active_model}>
+                        {observabilityStats.active_model}
+                      </span>
+                      <span className="text-[10px] text-slate-600 block mt-1.5">Context Window: 8k</span>
+                    </div>
+
+                    {/* Success Rate */}
+                    <div className="rounded-2xl border border-slate-800 bg-slate-950/45 p-4.5">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Success Rate</span>
+                      <span className="text-xl font-bold text-emerald-400 mt-2 block">{observabilityStats.success_rate}</span>
+                      <span className="text-[10px] text-slate-600 block mt-1">{observabilityStats.total_requests - observabilityStats.failed_requests} / {observabilityStats.total_requests} requests</span>
+                    </div>
+
+                    {/* Failed Requests */}
+                    <div className="rounded-2xl border border-slate-800 bg-slate-950/45 p-4.5">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Failed Requests</span>
+                      <span className={`text-xl font-bold mt-2 block ${observabilityStats.failed_requests > 0 ? 'text-rose-400' : 'text-slate-400'}`}>
+                        {observabilityStats.failed_requests}
+                      </span>
+                      <span className="text-[10px] text-slate-600 block mt-1">Errors logged</span>
+                    </div>
+                  </div>
+
+                  {/* Vector DB / Retrieval Info */}
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    {/* Retrieved Chunks */}
+                    <div className="rounded-2xl border border-slate-800 bg-slate-950/45 p-4.5">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Retrieved Chunks</span>
+                      <span className="text-xl font-bold text-cyan-400 mt-2 block">{observabilityStats.retrieved_chunks}</span>
+                      <span className="text-[10px] text-slate-600 block mt-1">Search queries executed</span>
+                    </div>
+
+                    {/* Embeddings / DB Chunks */}
+                    <div className="rounded-2xl border border-slate-800 bg-slate-950/45 p-4.5">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Number of Embeddings</span>
+                      <span className="text-xl font-bold text-violet-400 mt-2 block">{observabilityStats.embeddings_count}</span>
+                      <span className="text-[10px] text-slate-600 block mt-1">Total vector DB chunks</span>
+                    </div>
+
+                    {/* Documents */}
+                    <div className="rounded-2xl border border-slate-800 bg-slate-950/45 p-4.5">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Number of Documents</span>
+                      <span className="text-xl font-bold text-sky-400 mt-2 block">{observabilityStats.documents_count}</span>
+                      <span className="text-[10px] text-slate-600 block mt-1">Source PDFs loaded</span>
+                    </div>
+
+                    {/* Last Analysis Time */}
+                    <div className="rounded-2xl border border-slate-800 bg-slate-950/45 p-4.5">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Last Analysis Time</span>
+                      <span className="text-[11px] font-bold text-amber-300 mt-4 block truncate" title={observabilityStats.last_analysis_time}>
+                        {observabilityStats.last_analysis_time !== 'N/A'
+                          ? new Date(observabilityStats.last_analysis_time).toLocaleString()
+                          : 'N/A'}
+                      </span>
+                      <span className="text-[10px] text-slate-600 block mt-1">Pipeline trigger</span>
+                    </div>
+                  </div>
+
+                  {/* Vector Store Information Section */}
+                  <div className="rounded-2xl border border-slate-800 bg-slate-950/50 p-6 space-y-4">
+                    <h3 className="text-base font-semibold text-slate-200">Vector Store Information</h3>
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      <div className="rounded-xl border border-slate-900 bg-slate-950/20 p-3.5 space-y-1">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Vector Database</span>
+                        <span className="text-sm font-semibold text-slate-300 block">{observabilityStats.vector_db || 'N/A'}</span>
+                      </div>
+                      <div className="rounded-xl border border-slate-900 bg-slate-950/20 p-3.5 space-y-1">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Embedding Model</span>
+                        <span className="text-sm font-semibold text-slate-300 block">{observabilityStats.embedding_model || 'N/A'}</span>
+                      </div>
+                      <div className="rounded-xl border border-slate-900 bg-slate-950/20 p-3.5 space-y-1">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Current Proposal</span>
+                        <span className="text-sm font-semibold text-slate-300 block truncate" title={observabilityStats.current_proposal}>{observabilityStats.current_proposal || 'N/A'}</span>
+                      </div>
+                      <div className="rounded-xl border border-slate-900 bg-slate-950/20 p-3.5 space-y-1">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Documents Indexed</span>
+                        <span className="text-sm font-semibold text-slate-300 block">{observabilityStats.documents_indexed !== undefined ? observabilityStats.documents_indexed : 'N/A'}</span>
+                      </div>
+                      <div className="rounded-xl border border-slate-900 bg-slate-950/20 p-3.5 space-y-1">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Total Chunks</span>
+                        <span className="text-sm font-semibold text-slate-300 block">{observabilityStats.total_chunks !== undefined ? observabilityStats.total_chunks : 'N/A'}</span>
+                      </div>
+                      <div className="rounded-xl border border-slate-900 bg-slate-950/20 p-3.5 space-y-1">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Chunk Size</span>
+                        <span className="text-sm font-semibold text-slate-300 block">{observabilityStats.chunk_size || 'N/A'}</span>
+                      </div>
+                      <div className="rounded-xl border border-slate-900 bg-slate-950/20 p-3.5 space-y-1">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Chunk Overlap</span>
+                        <span className="text-sm font-semibold text-slate-300 block">{observabilityStats.chunk_overlap || 'N/A'}</span>
+                      </div>
+                      <div className="rounded-xl border border-slate-900 bg-slate-950/20 p-3.5 space-y-1">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Retrieved Chunks</span>
+                        <span className="text-sm font-semibold text-slate-300 block">{observabilityStats.retrieved_chunks !== undefined ? observabilityStats.retrieved_chunks : 'N/A'}</span>
+                      </div>
+                      <div className="rounded-xl border border-slate-900 bg-slate-950/20 p-3.5 space-y-1">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Similarity Threshold</span>
+                        <span className="text-sm font-semibold text-slate-300 block truncate" title={observabilityStats.similarity_threshold}>{observabilityStats.similarity_threshold || 'N/A'}</span>
+                      </div>
+                      <div className="rounded-xl border border-slate-900 bg-slate-950/20 p-3.5 space-y-1">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Embedding Time</span>
+                        <span className="text-sm font-semibold text-slate-300 block">{observabilityStats.embedding_time || 'N/A'}</span>
+                      </div>
+                      <div className="rounded-xl border border-slate-900 bg-slate-950/20 p-3.5 space-y-1">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">Retrieval Time</span>
+                        <span className="text-sm font-semibold text-slate-300 block">{observabilityStats.retrieval_time || 'N/A'}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* AI System Quality Section */}
+                  <div className="rounded-2xl border border-slate-800 bg-slate-950/50 p-6 space-y-6">
+                    <div>
+                      <h3 className="text-base font-semibold text-slate-200">AI System Quality</h3>
+                      <p className="text-xs text-slate-400 mt-1">
+                        Evaluates the intelligence, alignment, and performance of the AI system itself, distinct from the startup proposal score.
+                      </p>
+                    </div>
+
+                    <div className="grid gap-6 md:grid-cols-3">
+                      {/* Overall AI Quality Hero Card */}
+                      <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-6 flex flex-col justify-center items-center text-center">
+                        <span className="text-xs tracking-wider text-slate-400 uppercase font-semibold">Overall AI Quality</span>
+                        <div className="relative mt-4 flex items-center justify-center">
+                          <div className="text-4xl font-extrabold text-indigo-400">
+                            {observabilityStats.ai_quality?.overall_ai_quality || 0}%
+                          </div>
+                        </div>
+                        <span className="text-[10px] text-slate-500 mt-2">Weighted average quality index</span>
+                      </div>
+
+                      {/* Detailed Progress Bars Card */}
+                      <div className="md:col-span-2 rounded-2xl border border-slate-800 bg-slate-900/20 p-6 space-y-4">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">System Performance Metrics</h4>
+                        <div className="space-y-3">
+                          {/* Proposal Parsing Accuracy */}
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-xs font-semibold text-slate-300">
+                              <span>Proposal Parsing Accuracy</span>
+                              <span>{observabilityStats.ai_quality?.parsing_accuracy || 0}%</span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-cyan-500 to-indigo-500 transition-all duration-500"
+                                style={{ width: `${observabilityStats.ai_quality?.parsing_accuracy || 0}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          {/* Context Utilization */}
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-xs font-semibold text-slate-300">
+                              <span>Context Utilization</span>
+                              <span>{observabilityStats.ai_quality?.context_utilization || 0}%</span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-cyan-500 to-indigo-500 transition-all duration-500"
+                                style={{ width: `${observabilityStats.ai_quality?.context_utilization || 0}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          {/* Response Completeness */}
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-xs font-semibold text-slate-300">
+                              <span>Response Completeness</span>
+                              <span>{observabilityStats.ai_quality?.response_completeness || 0}%</span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-cyan-500 to-indigo-500 transition-all duration-500"
+                                style={{ width: `${observabilityStats.ai_quality?.response_completeness || 0}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          {/* Response Consistency */}
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-xs font-semibold text-slate-300">
+                              <span>Response Consistency</span>
+                              <span>{observabilityStats.ai_quality?.response_consistency || 0}%</span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-cyan-500 to-indigo-500 transition-all duration-500"
+                                style={{ width: `${observabilityStats.ai_quality?.response_consistency || 0}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          {/* Groundedness */}
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-xs font-semibold text-slate-300">
+                              <span>Groundedness</span>
+                              <span>{observabilityStats.ai_quality?.groundedness || 0}%</span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-cyan-500 to-indigo-500 transition-all duration-500"
+                                style={{ width: `${observabilityStats.ai_quality?.groundedness || 0}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          {/* Hallucination Risk */}
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-xs font-semibold text-slate-300">
+                              <span>Hallucination Risk</span>
+                              <span className={(observabilityStats.ai_quality?.hallucination_risk || 0) > 15 ? "text-rose-400" : "text-emerald-400"}>
+                                {observabilityStats.ai_quality?.hallucination_risk || 0}%
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                              <div
+                                className={`h-full transition-all duration-500 ${
+                                  (observabilityStats.ai_quality?.hallucination_risk || 0) > 15
+                                    ? "bg-rose-500"
+                                    : "bg-emerald-500"
+                                }`}
+                                style={{ width: `${observabilityStats.ai_quality?.hallucination_risk || 0}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Response & Agent Times Area */}
+                  <div className="grid gap-6 md:grid-cols-2">
+                    {/* Response Time Breakdown Card */}
+                    <div className="rounded-2xl border border-slate-800 bg-slate-950/50 p-6 flex flex-col justify-between">
+                      <div>
+                        <h3 className="text-base font-semibold text-slate-200 mb-4">Response Time Telemetry</h3>
+                        <div className="space-y-4">
+                          <div className="flex justify-between items-center border-b border-slate-900 pb-2">
+                            <span className="text-xs text-slate-400">Last Request Response Time</span>
+                            <span className="text-sm font-mono text-cyan-400 font-bold">{observabilityStats.last_response_time}</span>
+                          </div>
+                          <div className="flex justify-between items-center border-b border-slate-900 pb-2">
+                            <span className="text-xs text-slate-400">Average Response Time (All Operations)</span>
+                            <span className="text-sm font-mono text-cyan-400 font-bold">{observabilityStats.average_response_time}</span>
+                          </div>
+                          <div className="flex justify-between items-center pb-1">
+                            <span className="text-xs text-slate-400">Total Agent Pipeline Execution Time</span>
+                            <span className="text-sm font-mono text-violet-400 font-bold">{observabilityStats.total_agent_execution_time}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-6 pt-4 border-t border-slate-900 text-xs text-slate-500 leading-relaxed font-light">
+                        Response times represent roundtrip duration including model processing and network latencies.
+                      </div>
+                    </div>
+
+                    {/* Agent Execution Time Chart */}
+                    {Object.keys(observabilityStats.agent_execution_times || {}).length > 0 ? (
+                      <ChartCard
+                        title="Agent Pipeline Execution Times (seconds)"
+                        type="bar"
+                        data={{
+                          labels: Object.keys(observabilityStats.agent_execution_times).map(name => name.replace(' Agent', '')),
+                          datasets: [
+                            {
+                              label: 'Execution Time (s)',
+                              data: Object.values(observabilityStats.agent_execution_times).map(val => parseFloat(val.replace('s', ''))),
+                              backgroundColor: 'rgba(99, 102, 241, 0.25)',
+                              borderColor: 'rgba(99, 102, 241, 0.85)',
+                              borderWidth: 1.5,
+                              borderRadius: 6,
+                            }
+                          ]
+                        }}
+                        options={{
+                          responsive: true,
+                          indexAxis: 'y',
+                          scales: {
+                            x: {
+                              grid: { color: 'rgba(255, 255, 255, 0.05)' },
+                              ticks: { color: '#64748B', font: { size: 10 } }
+                            },
+                            y: {
+                              grid: { display: false },
+                              ticks: { color: '#E2E8F0', font: { size: 10 } }
+                            }
+                          },
+                          plugins: {
+                            legend: { display: false }
+                          }
+                        }}
+                      />
+                    ) : (
+                      <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-6 flex flex-col justify-center items-center text-center">
+                        <span className="text-xs text-slate-500">No agent execution time metrics available. Run a proposal analysis first.</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </>

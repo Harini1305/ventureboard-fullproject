@@ -2,11 +2,11 @@ from typing import Dict, Any
 from app.services.langgraph_orchestrator import run_agents
 
 
-def run_diligence_pipeline(text: str, filename: str, vector_store=None) -> Dict[str, Any]:
+def run_diligence_pipeline(text: str, filename: str, vector_store=None, audit_trail=None) -> Dict[str, Any]:
     if not text or not text.strip():
         raise ValueError("The document text is empty.")
 
-    orchestrated = run_agents(text, vector_store=vector_store)
+    orchestrated = run_agents(text, vector_store=vector_store, audit_trail=audit_trail)
     committee = orchestrated["investment_committee"]
 
     return {
@@ -28,4 +28,5 @@ def run_diligence_pipeline(text: str, filename: str, vector_store=None) -> Dict[
         "recommendation_rationale": committee.get("recommendation_rationale", {}),
         "score_breakdown": committee.get("score_breakdown", {}),
         "vector_matches": orchestrated.get("vector_matches", []),
+        "audit_trail": orchestrated.get("audit_trail", [])
     }

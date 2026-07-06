@@ -120,6 +120,12 @@ export default function ChatPage() {
         localStorage.setItem('ventureboard_session_id', response.data.session_id);
       }
 
+      // If the server returned an updated audit_trail, keep it in sync.
+      if (response?.data?.audit_trail && report) {
+        const updatedReport = { ...report, audit_trail: response.data.audit_trail };
+        localStorage.setItem('ventureboard_report', JSON.stringify(updatedReport));
+      }
+
       persist([...nextMessages, { role: 'assistant', content: reply }]);
     } catch (error) {
       persist([...nextMessages, { role: 'assistant', content: 'The chat service is temporarily unavailable.' }]);

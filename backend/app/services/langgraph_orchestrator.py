@@ -1,4 +1,6 @@
 import re
+import time
+from datetime import datetime
 from typing import Dict, Any, List
 
 from app.services.agents.proposal_summary_agent import summarize_proposal
@@ -69,11 +71,54 @@ class CompiledGraph:
             'risk',
             'committee'
         ]
+        
+        node_display_names = {
+            'proposal_summary': 'Proposal Summary Agent',
+            'research': 'Research Agent',
+            'market': 'Market Agent',
+            'finance': 'Finance Agent',
+            'technology': 'Technology Agent',
+            'competition': 'Competition Agent',
+            'risk': 'Risk Agent',
+            'committee': 'Investment Committee'
+        }
+        
+        audit_trail = state.get('audit_trail')
+        if audit_trail is None:
+            audit_trail = []
+            state['audit_trail'] = audit_trail
+
         for node_name in sequence:
             if node_name in self.graph.nodes:
-                updates = self.graph.nodes[node_name](state)
-                if updates:
-                    state.update(updates)
+                agent_name = node_display_names.get(node_name, node_name)
+                start_time = time.time()
+                success = False
+                status = "Failed"
+                try:
+                    updates = self.graph.nodes[node_name](state)
+                    if updates:
+                        state.update(updates)
+                    success = True
+                    status = "Completed"
+                except Exception as e:
+                    exec_time = time.time() - start_time
+                    audit_trail.append({
+                        'timestamp': datetime.now().isoformat(),
+                        'agent_name': agent_name,
+                        'status': status,
+                        'execution_time': f"{exec_time:.2f}s",
+                        'success': success
+                    })
+                    raise e
+                
+                exec_time = time.time() - start_time
+                audit_trail.append({
+                    'timestamp': datetime.now().isoformat(),
+                    'agent_name': agent_name,
+                    'status': status,
+                    'execution_time': f"{exec_time:.2f}s",
+                    'success': success
+                })
         return state
 
 
@@ -186,7 +231,7 @@ def committee_node(state: AgentState) -> Dict[str, Any]:
     return {'investment_committee': committee}
 
 
-def run_agents(proposal_text: str, vector_store: SimpleVectorStore | None = None) -> Dict[str, Any]:
+def run_agents(proposal_text: str, vector_store: SimpleVectorStore | None = None, audit_trail: List[Dict[str, Any]] | None = None) -> Dict[str, Any]:
     if vector_store is None:
         vector_store = SimpleVectorStore()
 
@@ -220,7 +265,8 @@ def run_agents(proposal_text: str, vector_store: SimpleVectorStore | None = None
         'technology_analysis': {},
         'competition_analysis': {},
         'risk_assessment': {},
-        'investment_committee': {}
+        'investment_committee': {},
+        'audit_trail': audit_trail
     }
 
     final_state = graph.invoke(initial_state)
@@ -245,5 +291,6 @@ def run_agents(proposal_text: str, vector_store: SimpleVectorStore | None = None
         'risk_assessment': final_state['risk_assessment'],
         'investment_committee': final_state['investment_committee'],
         'vector_matches': vector_store.search(proposal_text, limit=3),
+        'audit_trail': final_state.get('audit_trail', [])
     }
 

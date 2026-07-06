@@ -5,7 +5,7 @@ from typing import Dict, Any, List
 from pydantic import BaseModel, Field
 from app.services.llm_config import get_llm, format_proposal_summary
 
-NOT_SPECIFIED = 'Not Specified'
+NOT_SPECIFIED = 'Not specified in the uploaded proposal.'
 
 
 class ResearchSummarySchema(BaseModel):
