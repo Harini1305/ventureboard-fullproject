@@ -1,8 +1,10 @@
-# Node
+# Node / Frontend
 node_modules/
 dist/
+frontend/node_modules/
+frontend/dist/
 
-# Python
+# Python / Backend
 backend/.venv/
 venv/
 .venv/
@@ -15,6 +17,8 @@ __pycache__/
 .env
 .env.local
 backend/.env
+frontend/.env
+frontend/.env.local
 
 # Logs
 *.log
@@ -33,11 +37,14 @@ build/
 # ChromaDB (if stored locally)
 chroma_db/
 chromadb/
+backend/data/
 
-# Uploaded files (optional)
+# Uploaded files
 uploads/
+backend/uploads/
 
-# Generated reports (optional)
+# Generated reports
 generated_reports/
 reports/
-temp/
+backend/reports/
+temp/

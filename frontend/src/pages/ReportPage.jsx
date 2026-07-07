@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import axios from 'axios';
-import { getReport } from '../lib/api';
+import { getReport, getReportPdf } from '../lib/api';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ErrorBanner from '../components/ErrorBanner';
 
@@ -163,9 +162,9 @@ export default function ReportPage() {
     try {
       let response;
       if (reportData && Object.keys(reportData).length > 0) {
-        response = await axios.post('/api/report/pdf', reportData, { responseType: 'blob' });
+        response = await getReportPdf(reportData);
       } else {
-        response = await axios.get('/api/report/pdf', { responseType: 'blob' });
+        response = await getReportPdf();
       }
       const blob = response.data;
       if (blob.type === 'application/json') {

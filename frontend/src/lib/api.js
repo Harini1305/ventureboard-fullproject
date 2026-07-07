@@ -1,8 +1,10 @@
 import axios from 'axios';
 
+const API_BASE_URL = import.meta.env.VITE_API_URL || "";
+
 const api = axios.create({
-  baseURL: '/api',
-  timeout: 120000,
+  baseURL: API_BASE_URL ? `${API_BASE_URL}/api` : '/api',
+  timeout: 300000,
   headers: {
     'Content-Type': 'application/json'
   }
@@ -19,6 +21,7 @@ export const uploadPitchDeck = async (file) => {
 export const getHealth = async () => api.get('/health');
 export const postChat = async (payload) => api.post('/chat', payload);
 export const getReport = async () => api.get('/report');
+export const syncReport = async (reportData, sessionId) => api.post('/report', { report: reportData, session_id: sessionId });
 export const getReportPdf = async (reportData) => {
   if (reportData) {
     return api.post('/report/pdf', reportData, { responseType: 'blob' });

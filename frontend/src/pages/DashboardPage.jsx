@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getReport, getReportPdf, runSimulation, getAuditTrail, getObservability } from '../lib/api';
+import { getReport, getReportPdf, runSimulation, getAuditTrail, getObservability, syncReport } from '../lib/api';
 import Card from '../components/Card';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ChartCard from '../components/ChartCard';
@@ -243,8 +243,28 @@ export default function DashboardPage() {
 
     const stored = localStorage.getItem('ventureboard_report');
     if (stored) {
-      setReport(JSON.parse(stored));
+      const parsedReport = JSON.parse(stored);
+      setReport(parsedReport);
       setLoading(false);
+
+      const syncWithBackend = async () => {
+        try {
+          const sessionId = localStorage.getItem('ventureboard_session_id') || '';
+          await syncReport(parsedReport, sessionId);
+          // Re-fetch observability and audit trail to update graphs/stats
+          const responseObs = await getObservability();
+          if (responseObs?.data) {
+            setObservabilityStats(responseObs.data);
+          }
+          const responseAudit = await getAuditTrail();
+          if (responseAudit?.data?.audit_trail && responseAudit.data.audit_trail.length > 0) {
+            setAuditTrail(responseAudit.data.audit_trail);
+          }
+        } catch (err) {
+          console.error('Failed to sync report with backend:', err);
+        }
+      };
+      syncWithBackend();
       return;
     }
 
